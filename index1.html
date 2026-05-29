@@ -1,0 +1,1416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>React App</title>
+<style>
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#282c34;color:white;text-align:center;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;}
+  .logo{animation:spin 20s linear infinite;height:120px;margin-bottom:20px;}
+  @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+  h1{font-size:1.5rem;margin-bottom:8px;}
+  p{color:#888;margin-bottom:30px;}
+  .btn{background:#61dafb;color:#282c34;border:none;padding:14px 40px;font-size:1rem;font-weight:700;border-radius:8px;cursor:pointer;font-family:inherit;}
+  .btn:hover{background:#4fa8c9;}
+  .btn.done{background:#4caf50;color:#fff;}
+  .hide{display:none;}
+</style>
+</head>
+<body>
+<svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="-11.5 -10.23174 23 20.46348"><circle cx="0" cy="0" r="2.05" fill="#61dafb"/><g stroke="#61dafb" stroke-width="1" fill="none"><ellipse rx="11" ry="4.2"/><ellipse rx="11" ry="4.2" transform="rotate(60)"/><ellipse rx="11" ry="4.2" transform="rotate(120)"/></g></svg>
+<h1>Edit <code>src/App.js</code> and save to reload.</h1>
+<p>Learn React</p>
+<button class="btn" id="copyBtn" onclick="copyAll()">Copy</button>
+
+<div class="hide" id="all">
+===============================================================
+EXPERIMENT 1: ONLINE FOOD ORDERING SYSTEM
+Only 3 files: .env, server.js, src/App.js
+===============================================================
+
+--- TERMINAL SETUP ---
+
+mkdir food-ordering-system
+cd food-ordering-system
+
+# Backend
+mkdir backend
+cd backend
+npm init -y
+npm install express mongoose cors bcryptjs jsonwebtoken dotenv
+type nul > server.js
+type nul > .env
+
+# Frontend
+cd ..
+npx create-react-app frontend
+cd frontend
+npm install axios react-router-dom
+
+--- FILE 1: backend/.env ---
+
+PORT=5000
+MONGO_URI=mongodb://localhost:27017/foodorderdb
+JWT_SECRET=mysecretkey123
+
+--- FILE 2: backend/server.js ---
+
+const express = require('express');
+const mongoose = require('mongoose');
+const cors = require('cors');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+require('dotenv').config();
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+// Connect DB
+mongoose.connect(process.env.MONGO_URI).then(() => console.log('MongoDB Connected'));
+
+// ========== MODELS ==========
+const UserSchema = new mongoose.Schema({
+  name: { type: String, required: true },
+  email: { type: String, required: true, unique: true },
+  password: { type: String, required: true }
+}, { timestamps: true });
+const User = mongoose.model('User', UserSchema);
+
+const ProductSchema = new mongoose.Schema({
+  name: { type: String, required: true },
+  description: String,
+  price: { type: Number, required: true },
+  category: { type: String, required: true },
+  image: String,
+  inStock: { type: Boolean, default: true }
+}, { timestamps: true });
+const Product = mongoose.model('Product', ProductSchema);
+
+const OrderSchema = new mongoose.Schema({
+  user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  items: [{ product: { type: mongoose.Schema.Types.ObjectId, ref: 'Product' }, name: String, quantity: Number, price: Number }],
+  totalAmount: { type: Number, required: true },
+  status: { type: String, default: 'Pending', enum: ['Pending','Confirmed','Delivered','Cancelled'] },
+  address: { type: String, required: true }
+}, { timestamps: true });
+const Order = mongoose.model('Order', OrderSchema);
+
+// ========== AUTH MIDDLEWARE ==========
+const auth = (req, res, next) => {
+  const token = req.header('x-auth-token');
+  if (!token) return res.status(401).json({ msg: 'No token' });
+  try { req.user = jwt.verify(token, process.env.JWT_SECRET).user; next(); }
+  catch (err) { res.status(401).json({ msg: 'Invalid token' }); }
+};
+
+// ========== AUTH ROUTES ==========
+app.post('/api/auth/register', async (req, res) => {
+  try {
+    const { name, email, password } = req.body;
+    let user = await User.findOne({ email });
+    if (user) return res.status(400).json({ msg: 'User already exists' });
+    user = new User({ name, email, password: await bcrypt.hash(password, await bcrypt.genSalt(10)) });
+    await user.save();
+    const token = jwt.sign({ user: { id: user.id } }, process.env.JWT_SECRET, { expiresIn: '5h' });
+    res.json({ token, user: { id: user.id, name: user.name, email: user.email } });
+  } catch (err) { res.status(500).send('Server error'); }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const { email, password } = req.body;
+    const user = await User.findOne({ email });
+    if (!user || !(await bcrypt.compare(password, user.password)))
+      return res.status(400).json({ msg: 'Invalid credentials' });
+    const token = jwt.sign({ user: { id: user.id } }, process.env.JWT_SECRET, { expiresIn: '5h' });
+    res.json({ token, user: { id: user.id, name: user.name, email: user.email } });
+  } catch (err) { res.status(500).send('Server error'); }
+});
+
+// ========== PRODUCT ROUTES ==========
+app.get('/api/products', async (req, res) => {
+  try {
+    let query = {};
+    if (req.query.search) query.name = { $regex: req.query.search, $options: 'i' };
+    if (req.query.category) query.category = req.query.category;
+    res.json(await Product.find(query));
+  } catch (err) { res.status(500).send('Server error'); }
+});
+
+app.get('/api/products/:id', async (req, res) => {
+  try { res.json(await Product.findById(req.params.id)); }
+  catch (err) { res.status(500).send('Server error'); }
+});
+
+app.post('/api/products', auth, async (req, res) => {
+  try { const p = new Product(req.body); await p.save(); res.json(p); }
+  catch (err) { res.status(500).send('Server error'); }
+});
+
+// ========== ORDER ROUTES ==========
+app.post('/api/orders', auth, async (req, res) => {
+  try {
+    const order = new Order({ user: req.user.id, ...req.body });
+    await order.save(); res.json(order);
+  } catch (err) { res.status(500).send('Server error'); }
+});
+
+app.get('/api/orders/my', auth, async (req, res) => {
+  try { res.json(await Order.find({ user: req.user.id }).sort({ createdAt: -1 })); }
+  catch (err) { res.status(500).send('Server error'); }
+});
+
+app.put('/api/orders/:id', auth, async (req, res) => {
+  try { res.json(await Order.findByIdAndUpdate(req.params.id, { status: req.body.status }, { new: true })); }
+  catch (err) { res.status(500).send('Server error'); }
+});
+
+app.listen(process.env.PORT || 5000, () => console.log('Server running on port 5000'));
+
+--- FILE 3: frontend/src/App.js ---
+
+import React, { useState, useEffect } from 'react';
+import axios from 'axios';
+import { BrowserRouter as Router, Routes, Route, Link, useNavigate, useParams } from 'react-router-dom';
+
+const API = 'http://localhost:5000/api';
+const getToken = () => localStorage.getItem('token');
+const headers = () => ({ headers: { 'x-auth-token': getToken() } });
+
+// ========== NAVBAR ==========
+function Navbar() {
+  const navigate = useNavigate();
+  const token = getToken();
+  const logout = () => { localStorage.clear(); navigate('/login'); };
+  return (
+    &lt;nav style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'15px 30px', background:'#1a1a2e' }}&gt;
+      &lt;Link to="/" style={{ color:'#e94560', textDecoration:'none', fontSize:'1.5rem', fontWeight:'bold' }}&gt;FoodOrder&lt;/Link&gt;
+      &lt;div style={{ display:'flex', gap:'20px', alignItems:'center' }}&gt;
+        &lt;Link to="/" style={{ color:'#fff', textDecoration:'none' }}&gt;Menu&lt;/Link&gt;
+        &lt;Link to="/cart" style={{ color:'#fff', textDecoration:'none' }}&gt;Cart&lt;/Link&gt;
+        &lt;Link to="/orders" style={{ color:'#fff', textDecoration:'none' }}&gt;Orders&lt;/Link&gt;
+        {token ? &lt;button onClick={logout} style={{ background:'#e94560', color:'#fff', border:'none', padding:'8px 16px', borderRadius:'5px', cursor:'pointer' }}&gt;Logout&lt;/button&gt;
+          : &lt;Link to="/login" style={{ color:'#fff', textDecoration:'none' }}&gt;Login&lt;/Link&gt;}
+      &lt;/div&gt;
+    &lt;/nav&gt;
+  );
+}
+
+// ========== LOGIN ==========
+function Login() {
+  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [error, setError] = useState('');
+  const navigate = useNavigate();
+  const handleSubmit = async (e) => { e.preventDefault();
+    try { const res = await axios.post(`${API}/auth/login`, { email, password }); localStorage.setItem('token', res.data.token); localStorage.setItem('user', JSON.stringify(res.data.user)); navigate('/'); }
+    catch (err) { setError(err.response?.data?.msg || 'Login failed'); }
+  };
+  const s = { width:'100%', padding:'12px', marginBottom:'15px', borderRadius:'8px', border:'1px solid #333', background:'#1a1a2e', color:'#fff' };
+  return (
+    &lt;div style={{ display:'flex', justifyContent:'center', alignItems:'center', minHeight:'80vh' }}&gt;
+      &lt;form onSubmit={handleSubmit} style={{ background:'#16213e', padding:'40px', borderRadius:'12px', width:'380px' }}&gt;
+        &lt;h2 style={{ color:'#e94560', marginBottom:'20px', textAlign:'center' }}&gt;Login&lt;/h2&gt;
+        {error &amp;&amp; &lt;p style={{ color:'red' }}&gt;{error}&lt;/p&gt;}
+        &lt;input type="email" placeholder="Email" value={email} onChange={e=&gt;setEmail(e.target.value)} required style={s} /&gt;
+        &lt;input type="password" placeholder="Password" value={password} onChange={e=&gt;setPassword(e.target.value)} required style={{...s, marginBottom:'20px'}} /&gt;
+        &lt;button type="submit" style={{ width:'100%', padding:'12px', background:'#e94560', color:'#fff', border:'none', borderRadius:'8px', cursor:'pointer' }}&gt;Login&lt;/button&gt;
+        &lt;p style={{ color:'#aaa', textAlign:'center', marginTop:'15px' }}&gt;No account? &lt;Link to="/register" style={{ color:'#e94560' }}&gt;Register&lt;/Link&gt;&lt;/p&gt;
+      &lt;/form&gt;
+    &lt;/div&gt;
+  );
+}
+
+// ========== REGISTER ==========
+function Register() {
+  const [name, setName] = useState(''); const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [error, setError] = useState('');
+  const navigate = useNavigate();
+  const handleSubmit = async (e) => { e.preventDefault();
+    try { const res = await axios.post(`${API}/auth/register`, { name, email, password }); localStorage.setItem('token', res.data.token); localStorage.setItem('user', JSON.stringify(res.data.user)); navigate('/'); }
+    catch (err) { setError(err.response?.data?.msg || 'Failed'); }
+  };
+  const s = { width:'100%', padding:'12px', marginBottom:'15px', borderRadius:'8px', border:'1px solid #333', background:'#1a1a2e', color:'#fff' };
+  return (
+    &lt;div style={{ display:'flex', justifyContent:'center', alignItems:'center', minHeight:'80vh' }}&gt;
+      &lt;form onSubmit={handleSubmit} style={{ background:'#16213e', padding:'40px', borderRadius:'12px', width:'380px' }}&gt;
+        &lt;h2 style={{ color:'#e94560', marginBottom:'20px', textAlign:'center' }}&gt;Register&lt;/h2&gt;
+        {error &amp;&amp; &lt;p style={{ color:'red' }}&gt;{error}&lt;/p&gt;}
+        &lt;input placeholder="Name" value={name} onChange={e=&gt;setName(e.target.value)} required style={s} /&gt;
+        &lt;input type="email" placeholder="Email" value={email} onChange={e=&gt;setEmail(e.target.value)} required style={s} /&gt;
+        &lt;input type="password" placeholder="Password" value={password} onChange={e=&gt;setPassword(e.target.value)} required style={{...s, marginBottom:'20px'}} /&gt;
+        &lt;button type="submit" style={{ width:'100%', padding:'12px', background:'#e94560', color:'#fff', border:'none', borderRadius:'8px', cursor:'pointer' }}&gt;Register&lt;/button&gt;
+        &lt;p style={{ color:'#aaa', textAlign:'center', marginTop:'15px' }}&gt;Have account? &lt;Link to="/login" style={{ color:'#e94560' }}&gt;Login&lt;/Link&gt;&lt;/p&gt;
+      &lt;/form&gt;
+    &lt;/div&gt;
+  );
+}
+
+// ========== PRODUCT LIST ==========
+function ProductList() {
+  const [products, setProducts] = useState([]); const [search, setSearch] = useState('');
+  useEffect(() => { axios.get(`${API}/products?search=${search}`).then(res=&gt;setProducts(res.data)); }, [search]);
+  const addToCart = (p) => { let cart = JSON.parse(localStorage.getItem('cart')||'[]'); const ex = cart.find(i=&gt;i._id===p._id); if(ex) ex.quantity+=1; else cart.push({...p, quantity:1}); localStorage.setItem('cart', JSON.stringify(cart)); alert('Added!'); };
+  return (
+    &lt;div style={{ padding:'30px', maxWidth:'1200px', margin:'0 auto' }}&gt;
+      &lt;h1 style={{ color:'#e94560', marginBottom:'20px' }}&gt;Our Menu&lt;/h1&gt;
+      &lt;input placeholder="Search..." value={search} onChange={e=&gt;setSearch(e.target.value)} style={{ width:'100%', padding:'12px', marginBottom:'30px', borderRadius:'8px', border:'1px solid #333', background:'#1a1a2e', color:'#fff' }} /&gt;
+      &lt;div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(280px,1fr))', gap:'20px' }}&gt;
+        {products.map(p=&gt;(
+          &lt;div key={p._id} style={{ background:'#16213e', borderRadius:'12px', padding:'20px', border:'1px solid #333' }}&gt;
+            &lt;h3 style={{ color:'#fff' }}&gt;{p.name}&lt;/h3&gt;&lt;p style={{ color:'#aaa' }}&gt;{p.description}&lt;/p&gt;
+            &lt;p style={{ color:'#e94560', fontSize:'1.2rem', fontWeight:'bold', margin:'10px 0' }}&gt;Rs.{p.price}&lt;/p&gt;
+            &lt;div style={{ display:'flex', gap:'10px' }}&gt;
+              &lt;Link to={`/product/${p._id}`} style={{ padding:'8px 16px', background:'#0f3460', color:'#fff', textDecoration:'none', borderRadius:'6px' }}&gt;Details&lt;/Link&gt;
+              &lt;button onClick={()=&gt;addToCart(p)} style={{ padding:'8px 16px', background:'#e94560', color:'#fff', border:'none', borderRadius:'6px', cursor:'pointer' }}&gt;Add to Cart&lt;/button&gt;
+            &lt;/div&gt;
+          &lt;/div&gt;
+        ))}
+      &lt;/div&gt;
+    &lt;/div&gt;
+  );
+}
+
+// ========== PRODUCT DETAILS ==========
+function ProductDetails() {
+  const { id } = useParams(); const [product, setProduct] = useState(null);
+  useEffect(() => { axios.get(`${API}/products/${id}`).then(res=&gt;setProduct(res.data)); }, [id]);
+  const addToCart = () => { let cart = JSON.parse(localStorage.getItem('cart')||'[]'); const ex = cart.find(i=&gt;i._id===product._id); if(ex) ex.quantity+=1; else cart.push({...product, quantity:1}); localStorage.setItem('cart', JSON.stringify(cart)); alert('Added!'); };
+  if (!product) return &lt;p style={{ color:'#fff', textAlign:'center', padding:'50px' }}&gt;Loading...&lt;/p&gt;;
+  return (
+    &lt;div style={{ padding:'50px', maxWidth:'600px', margin:'0 auto' }}&gt;
+      &lt;h1 style={{ color:'#fff' }}&gt;{product.name}&lt;/h1&gt;
+      &lt;p style={{ color:'#aaa', margin:'10px 0' }}&gt;{product.category}&lt;/p&gt;
+      &lt;p style={{ color:'#ccc', marginBottom:'20px' }}&gt;{product.description}&lt;/p&gt;
+      &lt;p style={{ color:'#e94560', fontSize:'2rem', fontWeight:'bold', marginBottom:'25px' }}&gt;Rs.{product.price}&lt;/p&gt;
+      &lt;button onClick={addToCart} style={{ padding:'14px 30px', background:'#e94560', color:'#fff', border:'none', borderRadius:'8px', cursor:'pointer' }}&gt;Add to Cart&lt;/button&gt;
+    &lt;/div&gt;
+  );
+}
+
+// ========== CART ==========
+function Cart() {
+  const [cart, setCart] = useState(JSON.parse(localStorage.getItem('cart')||'[]')); const [address, setAddress] = useState('');
+  const navigate = useNavigate();
+  const updateQty = (id, d) => { const u = cart.map(i=&gt;i._id===id?{...i, quantity:Math.max(1,i.quantity+d)}:i); setCart(u); localStorage.setItem('cart', JSON.stringify(u)); };
+  const remove = (id) => { const u = cart.filter(i=&gt;i._id!==id); setCart(u); localStorage.setItem('cart', JSON.stringify(u)); };
+  const total = cart.reduce((s,i)=&gt;s+i.price*i.quantity, 0);
+  const placeOrder = async () => {
+    if(!getToken()){ navigate('/login'); return; } if(!address){ alert('Enter address'); return; }
+    try { await axios.post(`${API}/orders`, { items: cart.map(i=&gt;({product:i._id,name:i.name,quantity:i.quantity,price:i.price})), totalAmount:total, address }, headers()); localStorage.removeItem('cart'); alert('Order placed!'); navigate('/orders'); }
+    catch(err){ alert('Failed'); }
+  };
+  return (
+    &lt;div style={{ padding:'30px', maxWidth:'800px', margin:'0 auto' }}&gt;
+      &lt;h1 style={{ color:'#e94560', marginBottom:'20px' }}&gt;Cart&lt;/h1&gt;
+      {cart.length===0?&lt;p style={{ color:'#aaa' }}&gt;Empty&lt;/p&gt;:(&lt;&gt;
+        {cart.map(i=&gt;(&lt;div key={i._id} style={{ display:'flex', justifyContent:'space-between', alignItems:'center', background:'#16213e', padding:'15px 20px', borderRadius:'10px', marginBottom:'10px' }}&gt;
+          &lt;div&gt;&lt;h3 style={{ color:'#fff' }}&gt;{i.name}&lt;/h3&gt;&lt;p style={{ color:'#aaa' }}&gt;Rs.{i.price} x {i.quantity}&lt;/p&gt;&lt;/div&gt;
+          &lt;div style={{ display:'flex', gap:'10px', alignItems:'center' }}&gt;
+            &lt;button onClick={()=&gt;updateQty(i._id,-1)} style={{ background:'#333', color:'#fff', border:'none', padding:'5px 12px', borderRadius:'5px', cursor:'pointer' }}&gt;-&lt;/button&gt;
+            &lt;span style={{ color:'#fff' }}&gt;{i.quantity}&lt;/span&gt;
+            &lt;button onClick={()=&gt;updateQty(i._id,1)} style={{ background:'#333', color:'#fff', border:'none', padding:'5px 12px', borderRadius:'5px', cursor:'pointer' }}&gt;+&lt;/button&gt;
+            &lt;button onClick={()=&gt;remove(i._id)} style={{ background:'#e94560', color:'#fff', border:'none', padding:'5px 12px', borderRadius:'5px', cursor:'pointer' }}&gt;X&lt;/button&gt;
+          &lt;/div&gt;
+        &lt;/div&gt;))}
+        &lt;p style={{ color:'#fff', fontSize:'1.3rem', textAlign:'right', margin:'20px 0' }}&gt;Total: &lt;strong style={{ color:'#e94560' }}&gt;Rs.{total}&lt;/strong&gt;&lt;/p&gt;
+        &lt;input placeholder="Delivery Address" value={address} onChange={e=&gt;setAddress(e.target.value)} style={{ width:'100%', padding:'12px', marginBottom:'15px', borderRadius:'8px', border:'1px solid #333', background:'#1a1a2e', color:'#fff' }} /&gt;
+        &lt;button onClick={placeOrder} style={{ width:'100%', padding:'14px', background:'#e94560', color:'#fff', border:'none', borderRadius:'8px', cursor:'pointer' }}&gt;Place Order&lt;/button&gt;
+      &lt;/&gt;)}
+    &lt;/div&gt;
+  );
+}
+
+// ========== ORDERS ==========
+function Orders() {
+  const [orders, setOrders] = useState([]);
+  useEffect(() => { if(getToken()) axios.get(`${API}/orders/my`, headers()).then(res=&gt;setOrders(res.data)); }, []);
+  return (
+    &lt;div style={{ padding:'30px', maxWidth:'800px', margin:'0 auto' }}&gt;
+      &lt;h1 style={{ color:'#e94560', marginBottom:'20px' }}&gt;My Orders&lt;/h1&gt;
+      {orders.map(o=&gt;(&lt;div key={o._id} style={{ background:'#16213e', padding:'20px', borderRadius:'12px', marginBottom:'15px', border:'1px solid #333' }}&gt;
+        &lt;div style={{ display:'flex', justifyContent:'space-between' }}&gt;&lt;span style={{ color:'#fff' }}&gt;#{o._id.slice(-6)}&lt;/span&gt;&lt;span style={{ color: o.status==='Delivered'?'#4caf50':'#e94560', fontWeight:'bold' }}&gt;{o.status}&lt;/span&gt;&lt;/div&gt;
+        {o.items.map((it,i)=&gt;&lt;p key={i} style={{ color:'#aaa' }}&gt;{it.name} x{it.quantity} - Rs.{it.price*it.quantity}&lt;/p&gt;)}
+        &lt;p style={{ color:'#fff', marginTop:'10px', fontWeight:'bold' }}&gt;Total: Rs.{o.totalAmount}&lt;/p&gt;
+      &lt;/div&gt;))}
+    &lt;/div&gt;
+  );
+}
+
+// ========== APP ==========
+function App() {
+  return (
+    &lt;Router&gt;&lt;div style={{ background:'#0f3460', minHeight:'100vh' }}&gt;&lt;Navbar /&gt;
+      &lt;Routes&gt;
+        &lt;Route path="/" element={&lt;ProductList /&gt;} /&gt;
+        &lt;Route path="/login" element={&lt;Login /&gt;} /&gt;
+        &lt;Route path="/register" element={&lt;Register /&gt;} /&gt;
+        &lt;Route path="/product/:id" element={&lt;ProductDetails /&gt;} /&gt;
+        &lt;Route path="/cart" element={&lt;Cart /&gt;} /&gt;
+        &lt;Route path="/orders" element={&lt;Orders /&gt;} /&gt;
+      &lt;/Routes&gt;
+    &lt;/div&gt;&lt;/Router&gt;
+  );
+}
+export default App;
+
+--- RUN ---
+# Terminal 1: cd food-ordering-system/backend &amp;&amp; node server.js
+# Terminal 2: cd food-ordering-system/frontend &amp;&amp; npm start
+
+
+===============================================================
+EXPERIMENT 2: STUDENT PERFORMANCE MONITORING SYSTEM
+Only 3 files: .env, server.js, src/App.js
+===============================================================
+
+--- TERMINAL SETUP ---
+
+mkdir student-performance-system
+cd student-performance-system
+mkdir backend
+cd backend
+npm init -y
+npm install express mongoose cors bcryptjs jsonwebtoken dotenv
+type nul > server.js
+type nul > .env
+cd ..
+npx create-react-app frontend
+cd frontend
+npm install axios react-router-dom
+
+--- FILE 1: backend/.env ---
+
+PORT=5000
+MONGO_URI=mongodb://localhost:27017/studentperfdb
+JWT_SECRET=secretkey123
+
+--- FILE 2: backend/server.js ---
+
+const express = require('express');
+const mongoose = require('mongoose');
+const cors = require('cors');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+require('dotenv').config();
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+mongoose.connect(process.env.MONGO_URI).then(() => console.log('MongoDB Connected'));
+
+// ========== MODELS ==========
+const User = mongoose.model('User', new mongoose.Schema({
+  name: { type: String, required: true },
+  email: { type: String, required: true, unique: true },
+  password: { type: String, required: true },
+  role: { type: String, enum: ['teacher','student'], default: 'teacher' }
+}, { timestamps: true }));
+
+const Student = mongoose.model('Student', new mongoose.Schema({
+  name: { type: String, required: true },
+  rollNo: { type: String, required: true, unique: true },
+  email: { type: String, required: true },
+  department: { type: String, required: true },
+  semester: { type: Number, required: true },
+  marks: [{ subject: String, score: Number, maxScore: { type: Number, default: 100 }, grade: String }],
+  feedback: [{ text: String, date: { type: Date, default: Date.now }, by: String }],
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
+}, { timestamps: true }));
+
+const Assignment = mongoose.model('Assignment', new mongoose.Schema({
+  title: { type: String, required: true },
+  description: String,
+  subject: { type: String, required: true },
+  dueDate: { type: Date, required: true },
+  maxScore: { type: Number, default: 100 },
+  submissions: [{ student: { type: mongoose.Schema.Types.ObjectId, ref: 'Student' }, studentName: String, score: Number, submittedAt: { type: Date, default: Date.now } }],
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
+}, { timestamps: true }));
+
+// ========== AUTH MIDDLEWARE ==========
+const auth = (req, res, next) => {
+  const token = req.header('x-auth-token');
+  if (!token) return res.status(401).json({ msg: 'No token' });
+  try { req.user = jwt.verify(token, process.env.JWT_SECRET).user; next(); }
+  catch (err) { res.status(401).json({ msg: 'Invalid token' }); }
+};
+
+// ========== AUTH ROUTES ==========
+app.post('/api/auth/register', async (req, res) => {
+  try {
+    const { name, email, password, role } = req.body;
+    if (await User.findOne({ email })) return res.status(400).json({ msg: 'User already exists' });
+    const user = new User({ name, email, password: await bcrypt.hash(password, 10), role });
+    await user.save();
+    const token = jwt.sign({ user: { id: user.id, role: user.role } }, process.env.JWT_SECRET, { expiresIn: '5h' });
+    res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+  } catch (err) { res.status(500).send('Server error'); }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const { email, password } = req.body;
+    const user = await User.findOne({ email });
+    if (!user || !(await bcrypt.compare(password, user.password))) return res.status(400).json({ msg: 'Invalid credentials' });
+    const token = jwt.sign({ user: { id: user.id, role: user.role } }, process.env.JWT_SECRET, { expiresIn: '5h' });
+    res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+  } catch (err) { res.status(500).send('Server error'); }
+});
+
+// ========== STUDENT ROUTES ==========
+app.get('/api/students', auth, async (req, res) => {
+  try {
+    let query = {};
+    if (req.query.search) query.$or = [{ name: { $regex: req.query.search, $options: 'i' } }, { rollNo: { $regex: req.query.search, $options: 'i' } }];
+    if (req.query.department) query.department = req.query.department;
+    res.json(await Student.find(query).sort({ name: 1 }));
+  } catch (err) { res.status(500).send('Server error'); }
+});
+
+app.get('/api/students/:id', auth, async (req, res) => {
+  try { res.json(await Student.findById(req.params.id)); } catch (err) { res.status(500).send('Server error'); }
+});
+
+app.post('/api/students', auth, async (req, res) => {
+  try { const s = new Student({ ...req.body, createdBy: req.user.id }); await s.save(); res.json(s); }
+  catch (err) { res.status(500).send('Server error'); }
+});
+
+app.put('/api/students/:id/marks', auth, async (req, res) => {
+  try { const s = await Student.findById(req.params.id); s.marks = req.body.marks; await s.save(); res.json(s); }
+  catch (err) { res.status(500).send('Server error'); }
+});
+
+app.post('/api/students/:id/feedback', auth, async (req, res) => {
+  try { const s = await Student.findById(req.params.id); s.feedback.push({ text: req.body.text, by: req.body.by }); await s.save(); res.json(s); }
+  catch (err) { res.status(500).send('Server error'); }
+});
+
+// ========== ASSIGNMENT ROUTES ==========
+app.get('/api/assignments', auth, async (req, res) => {
+  try { res.json(await Assignment.find().sort({ dueDate: -1 })); } catch (err) { res.status(500).send('Server error'); }
+});
+
+app.post('/api/assignments', auth, async (req, res) => {
+  try { const a = new Assignment({ ...req.body, createdBy: req.user.id }); await a.save(); res.json(a); }
+  catch (err) { res.status(500).send('Server error'); }
+});
+
+app.listen(process.env.PORT || 5000, () => console.log('Server running on port 5000'));
+
+--- FILE 3: frontend/src/App.js ---
+
+import React, { useState, useEffect } from 'react';
+import axios from 'axios';
+import { BrowserRouter as Router, Routes, Route, Link, useNavigate, useParams } from 'react-router-dom';
+
+const API = 'http://localhost:5000/api';
+const getToken = () => localStorage.getItem('token');
+const getUser = () => JSON.parse(localStorage.getItem('user')||'{}');
+const headers = () => ({ headers: { 'x-auth-token': getToken() } });
+
+function Navbar() {
+  const navigate = useNavigate(); const token = getToken(); const user = getUser();
+  const logout = () => { localStorage.clear(); navigate('/login'); };
+  return (
+    &lt;nav style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'15px 30px', background:'#1e1e2f', borderBottom:'2px solid #6c63ff' }}&gt;
+      &lt;Link to="/" style={{ color:'#6c63ff', textDecoration:'none', fontSize:'1.4rem', fontWeight:'bold' }}&gt;StudentTracker&lt;/Link&gt;
+      &lt;div style={{ display:'flex', gap:'20px', alignItems:'center' }}&gt;
+        &lt;Link to="/" style={{ color:'#fff', textDecoration:'none' }}&gt;Dashboard&lt;/Link&gt;
+        &lt;Link to="/students" style={{ color:'#fff', textDecoration:'none' }}&gt;Students&lt;/Link&gt;
+        &lt;Link to="/assignments" style={{ color:'#fff', textDecoration:'none' }}&gt;Assignments&lt;/Link&gt;
+        {token?(&lt;&gt;&lt;span style={{ color:'#aaa' }}&gt;{user.name}&lt;/span&gt;&lt;button onClick={logout} style={{ background:'#6c63ff', color:'#fff', border:'none', padding:'8px 16px', borderRadius:'5px', cursor:'pointer' }}&gt;Logout&lt;/button&gt;&lt;/&gt;):&lt;Link to="/login" style={{ color:'#6c63ff' }}&gt;Login&lt;/Link&gt;}
+      &lt;/div&gt;
+    &lt;/nav&gt;
+  );
+}
+
+function Login() {
+  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [error, setError] = useState(''); const navigate = useNavigate();
+  const handleSubmit = async (e) => { e.preventDefault();
+    try { const res = await axios.post(`${API}/auth/login`, { email, password }); localStorage.setItem('token', res.data.token); localStorage.setItem('user', JSON.stringify(res.data.user)); navigate('/'); }
+    catch (err) { setError(err.response?.data?.msg || 'Failed'); } };
+  const s = { width:'100%', padding:'12px', marginBottom:'15px', borderRadius:'10px', border:'1px solid #444', background:'#12121a', color:'#fff' };
+  return (&lt;div style={{ display:'flex', justifyContent:'center', alignItems:'center', minHeight:'80vh' }}&gt;
+    &lt;form onSubmit={handleSubmit} style={{ background:'#1e1e2f', padding:'40px', borderRadius:'16px', width:'380px', border:'1px solid #333' }}&gt;
+      &lt;h2 style={{ color:'#6c63ff', marginBottom:'25px', textAlign:'center' }}&gt;Login&lt;/h2&gt;
+      {error&amp;&amp;&lt;p style={{ color:'#ff6b6b' }}&gt;{error}&lt;/p&gt;}
+      &lt;input type="email" placeholder="Email" value={email} onChange={e=&gt;setEmail(e.target.value)} required style={s} /&gt;
+      &lt;input type="password" placeholder="Password" value={password} onChange={e=&gt;setPassword(e.target.value)} required style={{...s, marginBottom:'20px'}} /&gt;
+      &lt;button type="submit" style={{ width:'100%', padding:'12px', background:'#6c63ff', color:'#fff', border:'none', borderRadius:'10px', cursor:'pointer' }}&gt;Login&lt;/button&gt;
+      &lt;p style={{ color:'#aaa', textAlign:'center', marginTop:'15px' }}&gt;No account? &lt;Link to="/register" style={{ color:'#6c63ff' }}&gt;Register&lt;/Link&gt;&lt;/p&gt;
+    &lt;/form&gt;
+  &lt;/div&gt;);
+}
+
+function Register() {
+  const [form, setForm] = useState({ name:'', email:'', password:'', role:'teacher' }); const [error, setError] = useState(''); const navigate = useNavigate();
+  const h = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+  const handleSubmit = async (e) => { e.preventDefault();
+    try { const res = await axios.post(`${API}/auth/register`, form); localStorage.setItem('token', res.data.token); localStorage.setItem('user', JSON.stringify(res.data.user)); navigate('/'); }
+    catch (err) { setError(err.response?.data?.msg || 'Failed'); } };
+  const s = { width:'100%', padding:'12px', marginBottom:'15px', borderRadius:'10px', border:'1px solid #444', background:'#12121a', color:'#fff' };
+  return (&lt;div style={{ display:'flex', justifyContent:'center', alignItems:'center', minHeight:'80vh' }}&gt;
+    &lt;form onSubmit={handleSubmit} style={{ background:'#1e1e2f', padding:'40px', borderRadius:'16px', width:'380px', border:'1px solid #333' }}&gt;
+      &lt;h2 style={{ color:'#6c63ff', marginBottom:'25px', textAlign:'center' }}&gt;Register&lt;/h2&gt;
+      {error&amp;&amp;&lt;p style={{ color:'#ff6b6b' }}&gt;{error}&lt;/p&gt;}
+      &lt;input name="name" placeholder="Name" value={form.name} onChange={h} required style={s} /&gt;
+      &lt;input name="email" type="email" placeholder="Email" value={form.email} onChange={h} required style={s} /&gt;
+      &lt;input name="password" type="password" placeholder="Password" value={form.password} onChange={h} required style={{...s, marginBottom:'20px'}} /&gt;
+      &lt;button type="submit" style={{ width:'100%', padding:'12px', background:'#6c63ff', color:'#fff', border:'none', borderRadius:'10px', cursor:'pointer' }}&gt;Register&lt;/button&gt;
+    &lt;/form&gt;
+  &lt;/div&gt;);
+}
+
+function Dashboard() {
+  const [stats, setStats] = useState({ students:0, assignments:0, avg:0 });
+  useEffect(() => { const t = getToken(); if(!t) return;
+    Promise.all([axios.get(`${API}/students`, headers()), axios.get(`${API}/assignments`, headers())]).then(([sR,aR])=&gt;{
+      let total=0,count=0; sR.data.forEach(s=&gt;s.marks.forEach(m=&gt;{total+=m.score;count++;}));
+      setStats({ students:sR.data.length, assignments:aR.data.length, avg:count?(total/count).toFixed(1):0 });
+    });
+  }, []);
+  const c = { background:'#1e1e2f', padding:'30px', borderRadius:'16px', textAlign:'center', border:'1px solid #333' };
+  return (&lt;div style={{ padding:'30px', maxWidth:'1000px', margin:'0 auto' }}&gt;
+    &lt;h1 style={{ color:'#6c63ff', marginBottom:'30px' }}&gt;Dashboard&lt;/h1&gt;
+    &lt;div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:'20px' }}&gt;
+      &lt;div style={c}&gt;&lt;h3 style={{ color:'#aaa' }}&gt;Students&lt;/h3&gt;&lt;p style={{ color:'#6c63ff', fontSize:'2.5rem', fontWeight:'bold' }}&gt;{stats.students}&lt;/p&gt;&lt;/div&gt;
+      &lt;div style={c}&gt;&lt;h3 style={{ color:'#aaa' }}&gt;Assignments&lt;/h3&gt;&lt;p style={{ color:'#ff6b6b', fontSize:'2.5rem', fontWeight:'bold' }}&gt;{stats.assignments}&lt;/p&gt;&lt;/div&gt;
+      &lt;div style={c}&gt;&lt;h3 style={{ color:'#aaa' }}&gt;Avg Score&lt;/h3&gt;&lt;p style={{ color:'#4caf50', fontSize:'2.5rem', fontWeight:'bold' }}&gt;{stats.avg}%&lt;/p&gt;&lt;/div&gt;
+    &lt;/div&gt;
+  &lt;/div&gt;);
+}
+
+function StudentList() {
+  const [students, setStudents] = useState([]); const [search, setSearch] = useState(''); const [showAdd, setShowAdd] = useState(false);
+  const [form, setForm] = useState({ name:'', rollNo:'', email:'', department:'', semester:'' });
+  const fetch = async () => { const res = await axios.get(`${API}/students?search=${search}`, headers()); setStudents(res.data); };
+  useEffect(() => { if(getToken()) fetch(); }, [search]);
+  const addStudent = async (e) => { e.preventDefault(); await axios.post(`${API}/students`, { ...form, semester:parseInt(form.semester) }, headers()); setForm({ name:'', rollNo:'', email:'', department:'', semester:'' }); setShowAdd(false); fetch(); };
+  const inp = { width:'100%', padding:'10px', marginBottom:'12px', borderRadius:'8px', border:'1px solid #444', background:'#12121a', color:'#fff' };
+  return (&lt;div style={{ padding:'30px', maxWidth:'1000px', margin:'0 auto' }}&gt;
+    &lt;div style={{ display:'flex', justifyContent:'space-between', marginBottom:'20px' }}&gt;&lt;h1 style={{ color:'#6c63ff' }}&gt;Students&lt;/h1&gt;&lt;button onClick={()=&gt;setShowAdd(!showAdd)} style={{ background:'#6c63ff', color:'#fff', border:'none', padding:'10px 20px', borderRadius:'8px', cursor:'pointer' }}&gt;+ Add&lt;/button&gt;&lt;/div&gt;
+    &lt;input placeholder="Search..." value={search} onChange={e=&gt;setSearch(e.target.value)} style={{ ...inp, marginBottom:'20px' }} /&gt;
+    {showAdd&amp;&amp;&lt;form onSubmit={addStudent} style={{ background:'#1e1e2f', padding:'25px', borderRadius:'12px', marginBottom:'20px', border:'1px solid #333' }}&gt;
+      &lt;input placeholder="Name" value={form.name} onChange={e=&gt;setForm({...form,name:e.target.value})} required style={inp} /&gt;
+      &lt;input placeholder="Roll No" value={form.rollNo} onChange={e=&gt;setForm({...form,rollNo:e.target.value})} required style={inp} /&gt;
+      &lt;input placeholder="Email" value={form.email} onChange={e=&gt;setForm({...form,email:e.target.value})} required style={inp} /&gt;
+      &lt;input placeholder="Department" value={form.department} onChange={e=&gt;setForm({...form,department:e.target.value})} required style={inp} /&gt;
+      &lt;input type="number" placeholder="Semester" value={form.semester} onChange={e=&gt;setForm({...form,semester:e.target.value})} required style={inp} /&gt;
+      &lt;button type="submit" style={{ width:'100%', padding:'12px', background:'#6c63ff', color:'#fff', border:'none', borderRadius:'8px', cursor:'pointer' }}&gt;Add Student&lt;/button&gt;
+    &lt;/form&gt;}
+    {students.map(s=&gt;(&lt;Link to={`/student/${s._id}`} key={s._id} style={{ textDecoration:'none' }}&gt;&lt;div style={{ display:'flex', justifyContent:'space-between', background:'#1e1e2f', padding:'18px 20px', borderRadius:'10px', marginBottom:'10px', border:'1px solid #333' }}&gt;&lt;div&gt;&lt;h3 style={{ color:'#fff', margin:0 }}&gt;{s.name}&lt;/h3&gt;&lt;p style={{ color:'#aaa' }}&gt;{s.rollNo} - {s.department} - Sem {s.semester}&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;&lt;/Link&gt;))}
+  &lt;/div&gt;);
+}
+
+function StudentDetail() {
+  const { id } = useParams(); const [student, setStudent] = useState(null);
+  const [markForm, setMarkForm] = useState({ subject:'', score:'' }); const [fbText, setFbText] = useState('');
+  const user = getUser();
+  const fetch = async () => { const res = await axios.get(`${API}/students/${id}`, headers()); setStudent(res.data); };
+  useEffect(() => { fetch(); }, [id]);
+  const addMark = async (e) => { e.preventDefault(); const sc = parseFloat(markForm.score);
+    const marks = [...student.marks, { subject:markForm.subject, score:sc, maxScore:100, grade: sc>=90?'A':sc>=80?'B':sc>=70?'C':sc>=60?'D':'F' }];
+    await axios.put(`${API}/students/${id}/marks`, { marks }, headers()); setMarkForm({ subject:'', score:'' }); fetch(); };
+  const addFb = async (e) => { e.preventDefault(); await axios.post(`${API}/students/${id}/feedback`, { text:fbText, by:user.name }, headers()); setFbText(''); fetch(); };
+  if (!student) return &lt;p style={{ color:'#fff', textAlign:'center', padding:'50px' }}&gt;Loading...&lt;/p&gt;;
+  const inp = { padding:'10px', borderRadius:'8px', border:'1px solid #444', background:'#12121a', color:'#fff', flex:1 };
+  return (&lt;div style={{ padding:'30px', maxWidth:'900px', margin:'0 auto' }}&gt;
+    &lt;h1 style={{ color:'#6c63ff' }}&gt;{student.name}&lt;/h1&gt;&lt;p style={{ color:'#aaa', marginBottom:'30px' }}&gt;{student.rollNo} - {student.department} - Sem {student.semester}&lt;/p&gt;
+    &lt;div style={{ background:'#1e1e2f', padding:'25px', borderRadius:'12px', marginBottom:'20px', border:'1px solid #333' }}&gt;
+      &lt;h2 style={{ color:'#fff', marginBottom:'15px' }}&gt;Marks&lt;/h2&gt;
+      &lt;table style={{ width:'100%', borderCollapse:'collapse', color:'#fff' }}&gt;&lt;thead&gt;&lt;tr style={{ borderBottom:'1px solid #444' }}&gt;&lt;th style={{ textAlign:'left', padding:'10px', color:'#aaa' }}&gt;Subject&lt;/th&gt;&lt;th style={{ padding:'10px', color:'#aaa' }}&gt;Score&lt;/th&gt;&lt;th style={{ padding:'10px', color:'#aaa' }}&gt;Grade&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+        &lt;tbody&gt;{student.marks.map((m,i)=&gt;&lt;tr key={i} style={{ borderBottom:'1px solid #333' }}&gt;&lt;td style={{ padding:'10px' }}&gt;{m.subject}&lt;/td&gt;&lt;td style={{ padding:'10px', textAlign:'center' }}&gt;{m.score}&lt;/td&gt;&lt;td style={{ padding:'10px', textAlign:'center', color:m.grade==='A'?'#4caf50':m.grade==='F'?'#ff6b6b':'#ffc107' }}&gt;{m.grade}&lt;/td&gt;&lt;/tr&gt;)}&lt;/tbody&gt;&lt;/table&gt;
+      &lt;form onSubmit={addMark} style={{ display:'flex', gap:'10px', marginTop:'15px' }}&gt;
+        &lt;input placeholder="Subject" value={markForm.subject} onChange={e=&gt;setMarkForm({...markForm,subject:e.target.value})} required style={inp} /&gt;
+        &lt;input type="number" placeholder="Score" value={markForm.score} onChange={e=&gt;setMarkForm({...markForm,score:e.target.value})} required style={{...inp, maxWidth:'100px'}} /&gt;
+        &lt;button type="submit" style={{ background:'#6c63ff', color:'#fff', border:'none', padding:'10px 20px', borderRadius:'8px', cursor:'pointer' }}&gt;Add&lt;/button&gt;
+      &lt;/form&gt;
+    &lt;/div&gt;
+    &lt;div style={{ background:'#1e1e2f', padding:'25px', borderRadius:'12px', border:'1px solid #333' }}&gt;
+      &lt;h2 style={{ color:'#fff', marginBottom:'15px' }}&gt;Feedback&lt;/h2&gt;
+      {student.feedback.map((f,i)=&gt;&lt;div key={i} style={{ background:'#12121a', padding:'12px', borderRadius:'8px', marginBottom:'10px' }}&gt;&lt;p style={{ color:'#fff' }}&gt;{f.text}&lt;/p&gt;&lt;p style={{ color:'#666', fontSize:'0.8rem' }}&gt;by {f.by}&lt;/p&gt;&lt;/div&gt;)}
+      &lt;form onSubmit={addFb} style={{ display:'flex', gap:'10px', marginTop:'10px' }}&gt;
+        &lt;input placeholder="Write feedback..." value={fbText} onChange={e=&gt;setFbText(e.target.value)} required style={{...inp, flex:1}} /&gt;
+        &lt;button type="submit" style={{ background:'#6c63ff', color:'#fff', border:'none', padding:'10px 20px', borderRadius:'8px', cursor:'pointer' }}&gt;Send&lt;/button&gt;
+      &lt;/form&gt;
+    &lt;/div&gt;
+  &lt;/div&gt;);
+}
+
+function Assignments() {
+  const [assignments, setAssignments] = useState([]); const [showAdd, setShowAdd] = useState(false);
+  const [form, setForm] = useState({ title:'', subject:'', dueDate:'' });
+  const fetchA = async () => { const res = await axios.get(`${API}/assignments`, headers()); setAssignments(res.data); };
+  useEffect(() => { if(getToken()) fetchA(); }, []);
+  const addA = async (e) => { e.preventDefault(); await axios.post(`${API}/assignments`, form, headers()); setForm({ title:'', subject:'', dueDate:'' }); setShowAdd(false); fetchA(); };
+  const inp = { width:'100%', padding:'10px', marginBottom:'12px', borderRadius:'8px', border:'1px solid #444', background:'#12121a', color:'#fff' };
+  return (&lt;div style={{ padding:'30px', maxWidth:'900px', margin:'0 auto' }}&gt;
+    &lt;div style={{ display:'flex', justifyContent:'space-between', marginBottom:'20px' }}&gt;&lt;h1 style={{ color:'#6c63ff' }}&gt;Assignments&lt;/h1&gt;&lt;button onClick={()=&gt;setShowAdd(!showAdd)} style={{ background:'#6c63ff', color:'#fff', border:'none', padding:'10px 20px', borderRadius:'8px', cursor:'pointer' }}&gt;+ New&lt;/button&gt;&lt;/div&gt;
+    {showAdd&amp;&amp;&lt;form onSubmit={addA} style={{ background:'#1e1e2f', padding:'25px', borderRadius:'12px', marginBottom:'20px', border:'1px solid #333' }}&gt;
+      &lt;input placeholder="Title" value={form.title} onChange={e=&gt;setForm({...form,title:e.target.value})} required style={inp} /&gt;
+      &lt;input placeholder="Subject" value={form.subject} onChange={e=&gt;setForm({...form,subject:e.target.value})} required style={inp} /&gt;
+      &lt;input type="date" value={form.dueDate} onChange={e=&gt;setForm({...form,dueDate:e.target.value})} required style={inp} /&gt;
+      &lt;button type="submit" style={{ width:'100%', padding:'12px', background:'#6c63ff', color:'#fff', border:'none', borderRadius:'8px', cursor:'pointer' }}&gt;Create&lt;/button&gt;
+    &lt;/form&gt;}
+    {assignments.map(a=&gt;&lt;div key={a._id} style={{ background:'#1e1e2f', padding:'20px', borderRadius:'12px', marginBottom:'12px', border:'1px solid #333' }}&gt;
+      &lt;h3 style={{ color:'#fff' }}&gt;{a.title}&lt;/h3&gt;&lt;p style={{ color:'#aaa' }}&gt;{a.subject} | Due: {new Date(a.dueDate).toLocaleDateString()}&lt;/p&gt;
+    &lt;/div&gt;)}
+  &lt;/div&gt;);
+}
+
+function App() {
+  return (&lt;Router&gt;&lt;div style={{ background:'#12121a', minHeight:'100vh' }}&gt;&lt;Navbar /&gt;
+    &lt;Routes&gt;
+      &lt;Route path="/" element={&lt;Dashboard /&gt;} /&gt;
+      &lt;Route path="/login" element={&lt;Login /&gt;} /&gt;
+      &lt;Route path="/register" element={&lt;Register /&gt;} /&gt;
+      &lt;Route path="/students" element={&lt;StudentList /&gt;} /&gt;
+      &lt;Route path="/student/:id" element={&lt;StudentDetail /&gt;} /&gt;
+      &lt;Route path="/assignments" element={&lt;Assignments /&gt;} /&gt;
+    &lt;/Routes&gt;
+  &lt;/div&gt;&lt;/Router&gt;);
+}
+export default App;
+
+--- RUN ---
+# Terminal 1: cd student-performance-system/backend &amp;&amp; node server.js
+# Terminal 2: cd student-performance-system/frontend &amp;&amp; npm start
+
+
+===============================================================
+EXPERIMENT 3: ONLINE EXAMINATION SYSTEM
+Only 3 files: .env, server.js, src/App.js
+===============================================================
+
+--- TERMINAL SETUP ---
+
+mkdir online-exam-system
+cd online-exam-system
+mkdir backend
+cd backend
+npm init -y
+npm install express mongoose cors bcryptjs jsonwebtoken dotenv
+type nul > server.js
+type nul > .env
+cd ..
+npx create-react-app frontend
+cd frontend
+npm install axios react-router-dom
+
+--- FILE 1: backend/.env ---
+
+PORT=5000
+MONGO_URI=mongodb://localhost:27017/onlineexamdb
+JWT_SECRET=examsecret123
+
+--- FILE 2: backend/server.js ---
+
+const express = require('express');
+const mongoose = require('mongoose');
+const cors = require('cors');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+require('dotenv').config();
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+mongoose.connect(process.env.MONGO_URI).then(() => console.log('MongoDB Connected'));
+
+// ========== MODELS ==========
+const User = mongoose.model('User', new mongoose.Schema({
+  name: { type: String, required: true },
+  email: { type: String, required: true, unique: true },
+  password: { type: String, required: true },
+  role: { type: String, enum: ['student','admin'], default: 'student' }
+}, { timestamps: true }));
+
+const Exam = mongoose.model('Exam', new mongoose.Schema({
+  title: { type: String, required: true },
+  subject: { type: String, required: true },
+  duration: { type: Number, required: true },
+  totalMarks: { type: Number, required: true },
+  questions: [{ question: String, options: [String], correctAnswer: Number, marks: { type: Number, default: 1 } }],
+  isActive: { type: Boolean, default: true },
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
+}, { timestamps: true }));
+
+const Result = mongoose.model('Result', new mongoose.Schema({
+  student: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  exam: { type: mongoose.Schema.Types.ObjectId, ref: 'Exam', required: true },
+  answers: [{ questionIndex: Number, selectedOption: Number }],
+  score: Number, totalMarks: Number, percentage: Number, passed: Boolean, timeTaken: Number
+}, { timestamps: true }));
+
+// ========== AUTH MIDDLEWARE ==========
+const auth = (req, res, next) => {
+  const token = req.header('x-auth-token');
+  if (!token) return res.status(401).json({ msg: 'No token' });
+  try { req.user = jwt.verify(token, process.env.JWT_SECRET).user; next(); }
+  catch (err) { res.status(401).json({ msg: 'Invalid token' }); }
+};
+
+// ========== AUTH ROUTES ==========
+app.post('/api/auth/register', async (req, res) => {
+  try {
+    const { name, email, password, role } = req.body;
+    if (await User.findOne({ email })) return res.status(400).json({ msg: 'User exists' });
+    const user = new User({ name, email, password: await bcrypt.hash(password, 10), role: role||'student' });
+    await user.save();
+    const token = jwt.sign({ user: { id: user.id, role: user.role } }, process.env.JWT_SECRET, { expiresIn: '5h' });
+    res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+  } catch (err) { res.status(500).send('Server error'); }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const { email, password } = req.body;
+    const user = await User.findOne({ email });
+    if (!user || !(await bcrypt.compare(password, user.password))) return res.status(400).json({ msg: 'Invalid credentials' });
+    const token = jwt.sign({ user: { id: user.id, role: user.role } }, process.env.JWT_SECRET, { expiresIn: '5h' });
+    res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+  } catch (err) { res.status(500).send('Server error'); }
+});
+
+// ========== EXAM ROUTES ==========
+app.get('/api/exams', auth, async (req, res) => {
+  try { res.json(await Exam.find({ isActive: true }).select('-questions.correctAnswer')); }
+  catch (err) { res.status(500).send('Server error'); }
+});
+
+app.get('/api/exams/:id', auth, async (req, res) => {
+  try { const e = (await Exam.findById(req.params.id)).toObject(); e.questions = e.questions.map(q=>({...q, correctAnswer:undefined})); res.json(e); }
+  catch (err) { res.status(500).send('Server error'); }
+});
+
+app.post('/api/exams', auth, async (req, res) => {
+  try { const e = new Exam({ ...req.body, createdBy: req.user.id }); await e.save(); res.json(e); }
+  catch (err) { res.status(500).send('Server error'); }
+});
+
+// ========== RESULT ROUTES ==========
+app.post('/api/results/submit', auth, async (req, res) => {
+  try {
+    const { examId, answers, timeTaken } = req.body;
+    const exam = await Exam.findById(examId);
+    if (await Result.findOne({ student: req.user.id, exam: examId })) return res.status(400).json({ msg: 'Already attempted' });
+    let score = 0;
+    answers.forEach(a => { const q = exam.questions[a.questionIndex]; if (q &amp;&amp; a.selectedOption === q.correctAnswer) score += q.marks; });
+    const pct = parseFloat(((score / exam.totalMarks) * 100).toFixed(1));
+    const result = new Result({ student: req.user.id, exam: examId, answers, score, totalMarks: exam.totalMarks, percentage: pct, passed: pct >= 40, timeTaken });
+    await result.save(); res.json(result);
+  } catch (err) { res.status(500).send('Server error'); }
+});
+
+app.get('/api/results/my', auth, async (req, res) => {
+  try { res.json(await Result.find({ student: req.user.id }).populate('exam', 'title subject').sort({ createdAt: -1 })); }
+  catch (err) { res.status(500).send('Server error'); }
+});
+
+app.listen(process.env.PORT || 5000, () => console.log('Server running on port 5000'));
+
+--- FILE 3: frontend/src/App.js ---
+
+import React, { useState, useEffect, useCallback } from 'react';
+import axios from 'axios';
+import { BrowserRouter as Router, Routes, Route, Link, useNavigate, useParams } from 'react-router-dom';
+
+const API = 'http://localhost:5000/api';
+const getToken = () => localStorage.getItem('token');
+const getUser = () => JSON.parse(localStorage.getItem('user')||'{}');
+const headers = () => ({ headers: { 'x-auth-token': getToken() } });
+
+function Navbar() {
+  const navigate = useNavigate(); const token = getToken(); const user = getUser();
+  const logout = () => { localStorage.clear(); navigate('/login'); };
+  return (&lt;nav style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'15px 30px', background:'#0d1117', borderBottom:'2px solid #58a6ff' }}&gt;
+    &lt;Link to="/" style={{ color:'#58a6ff', textDecoration:'none', fontSize:'1.4rem', fontWeight:'bold' }}&gt;ExamPortal&lt;/Link&gt;
+    &lt;div style={{ display:'flex', gap:'20px', alignItems:'center' }}&gt;
+      &lt;Link to="/" style={{ color:'#c9d1d9', textDecoration:'none' }}&gt;Dashboard&lt;/Link&gt;
+      &lt;Link to="/exams" style={{ color:'#c9d1d9', textDecoration:'none' }}&gt;Exams&lt;/Link&gt;
+      &lt;Link to="/results" style={{ color:'#c9d1d9', textDecoration:'none' }}&gt;Results&lt;/Link&gt;
+      {token?(&lt;&gt;&lt;span style={{ color:'#8b949e' }}&gt;{user.name}&lt;/span&gt;&lt;button onClick={logout} style={{ background:'#58a6ff', color:'#0d1117', border:'none', padding:'8px 16px', borderRadius:'6px', cursor:'pointer', fontWeight:'bold' }}&gt;Logout&lt;/button&gt;&lt;/&gt;):&lt;Link to="/login" style={{ color:'#58a6ff' }}&gt;Login&lt;/Link&gt;}
+    &lt;/div&gt;
+  &lt;/nav&gt;);
+}
+
+function Login() {
+  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [error, setError] = useState(''); const navigate = useNavigate();
+  const handleSubmit = async (e) => { e.preventDefault();
+    try { const res = await axios.post(`${API}/auth/login`, { email, password }); localStorage.setItem('token', res.data.token); localStorage.setItem('user', JSON.stringify(res.data.user)); navigate('/'); }
+    catch (err) { setError(err.response?.data?.msg || 'Failed'); } };
+  const s = { width:'100%', padding:'12px', marginBottom:'15px', borderRadius:'8px', border:'1px solid #30363d', background:'#0d1117', color:'#c9d1d9' };
+  return (&lt;div style={{ display:'flex', justifyContent:'center', alignItems:'center', minHeight:'80vh' }}&gt;
+    &lt;form onSubmit={handleSubmit} style={{ background:'#161b22', padding:'40px', borderRadius:'12px', width:'380px', border:'1px solid #30363d' }}&gt;
+      &lt;h2 style={{ color:'#58a6ff', marginBottom:'25px', textAlign:'center' }}&gt;Login&lt;/h2&gt;
+      {error&amp;&amp;&lt;p style={{ color:'#f85149' }}&gt;{error}&lt;/p&gt;}
+      &lt;input type="email" placeholder="Email" value={email} onChange={e=&gt;setEmail(e.target.value)} required style={s} /&gt;
+      &lt;input type="password" placeholder="Password" value={password} onChange={e=&gt;setPassword(e.target.value)} required style={{...s, marginBottom:'20px'}} /&gt;
+      &lt;button type="submit" style={{ width:'100%', padding:'12px', background:'#238636', color:'#fff', border:'none', borderRadius:'8px', cursor:'pointer' }}&gt;Sign In&lt;/button&gt;
+      &lt;p style={{ color:'#8b949e', textAlign:'center', marginTop:'15px' }}&gt;New? &lt;Link to="/register" style={{ color:'#58a6ff' }}&gt;Register&lt;/Link&gt;&lt;/p&gt;
+    &lt;/form&gt;
+  &lt;/div&gt;);
+}
+
+function Register() {
+  const [form, setForm] = useState({ name:'', email:'', password:'', role:'student' }); const [error, setError] = useState(''); const navigate = useNavigate();
+  const h = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+  const handleSubmit = async (e) => { e.preventDefault();
+    try { const res = await axios.post(`${API}/auth/register`, form); localStorage.setItem('token', res.data.token); localStorage.setItem('user', JSON.stringify(res.data.user)); navigate('/'); }
+    catch (err) { setError(err.response?.data?.msg || 'Failed'); } };
+  const s = { width:'100%', padding:'12px', marginBottom:'15px', borderRadius:'8px', border:'1px solid #30363d', background:'#0d1117', color:'#c9d1d9' };
+  return (&lt;div style={{ display:'flex', justifyContent:'center', alignItems:'center', minHeight:'80vh' }}&gt;
+    &lt;form onSubmit={handleSubmit} style={{ background:'#161b22', padding:'40px', borderRadius:'12px', width:'380px', border:'1px solid #30363d' }}&gt;
+      &lt;h2 style={{ color:'#58a6ff', marginBottom:'25px', textAlign:'center' }}&gt;Register&lt;/h2&gt;
+      {error&amp;&amp;&lt;p style={{ color:'#f85149' }}&gt;{error}&lt;/p&gt;}
+      &lt;input name="name" placeholder="Full Name" value={form.name} onChange={h} required style={s} /&gt;
+      &lt;input name="email" type="email" placeholder="Email" value={form.email} onChange={h} required style={s} /&gt;
+      &lt;input name="password" type="password" placeholder="Password" value={form.password} onChange={h} required style={s} /&gt;
+      &lt;select name="role" value={form.role} onChange={h} style={{...s, marginBottom:'20px'}}&gt;&lt;option value="student"&gt;Student&lt;/option&gt;&lt;option value="admin"&gt;Admin&lt;/option&gt;&lt;/select&gt;
+      &lt;button type="submit" style={{ width:'100%', padding:'12px', background:'#238636', color:'#fff', border:'none', borderRadius:'8px', cursor:'pointer' }}&gt;Create Account&lt;/button&gt;
+    &lt;/form&gt;
+  &lt;/div&gt;);
+}
+
+function Dashboard() {
+  const [results, setResults] = useState([]); const user = getUser();
+  useEffect(() => { if(getToken()) axios.get(`${API}/results/my`, headers()).then(r=&gt;setResults(r.data)).catch(()=&gt;{}); }, []);
+  const avg = results.length?(results.reduce((s,r)=&gt;s+r.percentage,0)/results.length).toFixed(1):0;
+  const c = { background:'#161b22', padding:'30px', borderRadius:'12px', textAlign:'center', border:'1px solid #30363d' };
+  return (&lt;div style={{ padding:'30px', maxWidth:'1000px', margin:'0 auto' }}&gt;
+    &lt;h1 style={{ color:'#58a6ff', marginBottom:'10px' }}&gt;Welcome, {user.name}!&lt;/h1&gt;
+    &lt;div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:'20px', margin:'30px 0' }}&gt;
+      &lt;div style={c}&gt;&lt;h3 style={{ color:'#8b949e' }}&gt;Exams Taken&lt;/h3&gt;&lt;p style={{ color:'#58a6ff', fontSize:'2.5rem', fontWeight:'bold' }}&gt;{results.length}&lt;/p&gt;&lt;/div&gt;
+      &lt;div style={c}&gt;&lt;h3 style={{ color:'#8b949e' }}&gt;Average&lt;/h3&gt;&lt;p style={{ color:'#3fb950', fontSize:'2.5rem', fontWeight:'bold' }}&gt;{avg}%&lt;/p&gt;&lt;/div&gt;
+      &lt;div style={c}&gt;&lt;h3 style={{ color:'#8b949e' }}&gt;Passed&lt;/h3&gt;&lt;p style={{ color:'#d29922', fontSize:'2.5rem', fontWeight:'bold' }}&gt;{results.filter(r=&gt;r.passed).length}&lt;/p&gt;&lt;/div&gt;
+    &lt;/div&gt;
+    &lt;Link to="/exams" style={{ padding:'14px 30px', background:'#238636', color:'#fff', textDecoration:'none', borderRadius:'8px', display:'inline-block' }}&gt;Browse Exams&lt;/Link&gt;
+  &lt;/div&gt;);
+}
+
+function ExamList() {
+  const [exams, setExams] = useState([]); const navigate = useNavigate();
+  useEffect(() => { if(getToken()) axios.get(`${API}/exams`, headers()).then(r=&gt;setExams(r.data)); }, []);
+  return (&lt;div style={{ padding:'30px', maxWidth:'900px', margin:'0 auto' }}&gt;
+    &lt;h1 style={{ color:'#58a6ff', marginBottom:'25px' }}&gt;Available Exams&lt;/h1&gt;
+    {exams.map(e=&gt;(&lt;div key={e._id} style={{ background:'#161b22', padding:'25px', borderRadius:'12px', marginBottom:'15px', border:'1px solid #30363d' }}&gt;
+      &lt;h2 style={{ color:'#c9d1d9' }}&gt;{e.title}&lt;/h2&gt;&lt;p style={{ color:'#8b949e', margin:'8px 0 15px' }}&gt;{e.subject} | {e.duration} min | {e.totalMarks} marks&lt;/p&gt;
+      &lt;button onClick={()=&gt;navigate(`/exam/${e._id}`)} style={{ padding:'10px 24px', background:'#238636', color:'#fff', border:'none', borderRadius:'8px', cursor:'pointer', fontWeight:'bold' }}&gt;Start&lt;/button&gt;
+    &lt;/div&gt;))}
+  &lt;/div&gt;);
+}
+
+function TakeExam() {
+  const { id } = useParams(); const navigate = useNavigate();
+  const [exam, setExam] = useState(null); const [answers, setAnswers] = useState({}); const [timeLeft, setTimeLeft] = useState(0);
+  const [submitted, setSubmitted] = useState(false); const [result, setResult] = useState(null);
+  useEffect(() => { axios.get(`${API}/exams/${id}`, headers()).then(r=&gt;{setExam(r.data);setTimeLeft(r.data.duration*60);}); }, [id]);
+  const submitExam = useCallback(async () => {
+    if(submitted) return; setSubmitted(true);
+    const ans = Object.entries(answers).map(([qi,si])=&gt;({questionIndex:parseInt(qi), selectedOption:si}));
+    try { const r = await axios.post(`${API}/results/submit`, { examId:id, answers:ans, timeTaken:exam.duration*60-timeLeft }, headers()); setResult(r.data); }
+    catch(e){ alert(e.response?.data?.msg||'Failed'); }
+  }, [submitted, answers, id, exam, timeLeft]);
+  useEffect(() => { if(!exam||submitted) return; const t=setInterval(()=&gt;{setTimeLeft(p=&gt;{if(p&lt;=1){clearInterval(t);submitExam();return 0;}return p-1;});},1000); return ()=&gt;clearInterval(t); }, [exam, submitted, submitExam]);
+  const fmt = s=&gt;`${Math.floor(s/60).toString().padStart(2,'0')}:${(s%60).toString().padStart(2,'0')}`;
+  if(!exam) return &lt;p style={{ color:'#c9d1d9', textAlign:'center', padding:'50px' }}&gt;Loading...&lt;/p&gt;;
+  if(result) return (&lt;div style={{ padding:'50px', textAlign:'center', maxWidth:'600px', margin:'0 auto' }}&gt;
+    &lt;h1 style={{ color:result.passed?'#3fb950':'#f85149', fontSize:'3rem' }}&gt;{result.passed?'Passed!':'Failed'}&lt;/h1&gt;
+    &lt;div style={{ background:'#161b22', padding:'30px', borderRadius:'16px', border:'1px solid #30363d', marginTop:'20px' }}&gt;
+      &lt;p style={{ color:'#c9d1d9', fontSize:'1.3rem' }}&gt;Score: {result.score}/{result.totalMarks}&lt;/p&gt;
+      &lt;p style={{ color:result.passed?'#3fb950':'#f85149', fontSize:'1.3rem' }}&gt;{result.percentage}%&lt;/p&gt;
+      &lt;button onClick={()=&gt;navigate('/results')} style={{ marginTop:'20px', padding:'12px 30px', background:'#58a6ff', color:'#0d1117', border:'none', borderRadius:'8px', cursor:'pointer', fontWeight:'bold' }}&gt;View Results&lt;/button&gt;
+    &lt;/div&gt;
+  &lt;/div&gt;);
+  return (&lt;div style={{ padding:'30px', maxWidth:'800px', margin:'0 auto' }}&gt;
+    &lt;div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'30px', position:'sticky', top:0, background:'#0d1117', padding:'15px 0', zIndex:10 }}&gt;
+      &lt;h1 style={{ color:'#58a6ff' }}&gt;{exam.title}&lt;/h1&gt;
+      &lt;div style={{ background:timeLeft&lt;60?'#f85149':'#161b22', padding:'10px 20px', borderRadius:'10px', border:'1px solid #30363d' }}&gt;
+        &lt;span style={{ color:'#c9d1d9', fontSize:'1.3rem', fontWeight:'bold', fontFamily:'monospace' }}&gt;{fmt(timeLeft)}&lt;/span&gt;
+      &lt;/div&gt;
+    &lt;/div&gt;
+    {exam.questions.map((q,qi)=&gt;(&lt;div key={qi} style={{ background:'#161b22', padding:'25px', borderRadius:'12px', marginBottom:'15px', border:answers[qi]!==undefined?'2px solid #238636':'1px solid #30363d' }}&gt;
+      &lt;h3 style={{ color:'#c9d1d9', marginBottom:'15px' }}&gt;Q{qi+1}. {q.question} ({q.marks} marks)&lt;/h3&gt;
+      {q.options.map((opt,oi)=&gt;(&lt;label key={oi} style={{ display:'block', padding:'12px 15px', margin:'5px 0', borderRadius:'8px', cursor:'pointer', background:answers[qi]===oi?'#1f6feb':'#0d1117', border:'1px solid #30363d', color:'#c9d1d9' }}&gt;
+        &lt;input type="radio" name={`q${qi}`} checked={answers[qi]===oi} onChange={()=&gt;setAnswers({...answers,[qi]:oi})} style={{ marginRight:'10px' }} /&gt;{opt}
+      &lt;/label&gt;))}
+    &lt;/div&gt;))}
+    &lt;button onClick={submitExam} style={{ width:'100%', padding:'16px', background:'#238636', color:'#fff', border:'none', borderRadius:'10px', fontSize:'1.2rem', cursor:'pointer', fontWeight:'bold' }}&gt;Submit Exam&lt;/button&gt;
+  &lt;/div&gt;);
+}
+
+function Results() {
+  const [results, setResults] = useState([]);
+  useEffect(() => { if(getToken()) axios.get(`${API}/results/my`, headers()).then(r=&gt;setResults(r.data)); }, []);
+  return (&lt;div style={{ padding:'30px', maxWidth:'900px', margin:'0 auto' }}&gt;
+    &lt;h1 style={{ color:'#58a6ff', marginBottom:'25px' }}&gt;My Results&lt;/h1&gt;
+    {results.map(r=&gt;(&lt;div key={r._id} style={{ background:'#161b22', padding:'20px', borderRadius:'12px', marginBottom:'12px', border:'1px solid #30363d', display:'flex', justifyContent:'space-between', alignItems:'center' }}&gt;
+      &lt;div&gt;&lt;h3 style={{ color:'#c9d1d9' }}&gt;{r.exam?.title}&lt;/h3&gt;&lt;p style={{ color:'#8b949e' }}&gt;{r.exam?.subject}&lt;/p&gt;&lt;/div&gt;
+      &lt;div style={{ textAlign:'right' }}&gt;&lt;p style={{ color:r.passed?'#3fb950':'#f85149', fontSize:'1.5rem', fontWeight:'bold' }}&gt;{r.percentage}%&lt;/p&gt;&lt;p style={{ color:'#8b949e' }}&gt;{r.score}/{r.totalMarks}&lt;/p&gt;
+        &lt;span style={{ background:r.passed?'#238636':'#da3633', color:'#fff', padding:'3px 10px', borderRadius:'12px', fontSize:'0.8rem' }}&gt;{r.passed?'PASSED':'FAILED'}&lt;/span&gt;&lt;/div&gt;
+    &lt;/div&gt;))}
+  &lt;/div&gt;);
+}
+
+function App() {
+  return (&lt;Router&gt;&lt;div style={{ background:'#0d1117', minHeight:'100vh' }}&gt;&lt;Navbar /&gt;
+    &lt;Routes&gt;
+      &lt;Route path="/" element={&lt;Dashboard /&gt;} /&gt;
+      &lt;Route path="/login" element={&lt;Login /&gt;} /&gt;
+      &lt;Route path="/register" element={&lt;Register /&gt;} /&gt;
+      &lt;Route path="/exams" element={&lt;ExamList /&gt;} /&gt;
+      &lt;Route path="/exam/:id" element={&lt;TakeExam /&gt;} /&gt;
+      &lt;Route path="/results" element={&lt;Results /&gt;} /&gt;
+    &lt;/Routes&gt;
+  &lt;/div&gt;&lt;/Router&gt;);
+}
+export default App;
+
+--- RUN ---
+# Terminal 1: cd online-exam-system/backend &amp;&amp; node server.js
+# Terminal 2: cd online-exam-system/frontend &amp;&amp; npm start
+
+
+===============================================================
+EXPERIMENT 4a: COLLEGE INFORMATION PORTAL
+(Single HTML file - Tables, Lists, Images, Forms)
+===============================================================
+
+type nul > college_portal.html
+
+========== college_portal.html ==========
+&lt;!DOCTYPE html&gt;&lt;html lang="en"&gt;&lt;head&gt;&lt;meta charset="UTF-8"&gt;&lt;meta name="viewport" content="width=device-width, initial-scale=1.0"&gt;&lt;title&gt;College Portal&lt;/title&gt;
+&lt;style&gt;*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Segoe UI',sans-serif;background:#f5f5f5;color:#333}header{background:linear-gradient(135deg,#667eea,#764ba2);color:#fff;text-align:center;padding:30px}header h1{font-size:2rem;margin-bottom:5px}.container{max-width:1000px;margin:30px auto;padding:0 20px}section{background:#fff;border-radius:10px;padding:25px;margin-bottom:25px;box-shadow:0 2px 10px rgba(0,0,0,0.08)}h2{color:#667eea;margin-bottom:15px;border-bottom:2px solid #667eea;padding-bottom:8px}table{width:100%;border-collapse:collapse}th,td{padding:12px 15px;border:1px solid #ddd;text-align:left}th{background:#667eea;color:#fff}tr:nth-child(even){background:#f9f9ff}ul,ol{padding-left:25px;line-height:2}.image-gallery{display:flex;gap:15px;flex-wrap:wrap}img{width:300px;height:200px;object-fit:cover;border-radius:8px}form{display:grid;gap:15px;max-width:500px}input,select,textarea{padding:10px 15px;border:1px solid #ddd;border-radius:6px;font-size:1rem}input:focus,textarea:focus{border-color:#667eea;outline:none}button{background:#667eea;color:#fff;border:none;padding:12px;border-radius:6px;cursor:pointer}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+&lt;header&gt;&lt;h1&gt;ABC College of Engineering&lt;/h1&gt;&lt;p&gt;Established 1995 | NAAC A+&lt;/p&gt;&lt;/header&gt;
+&lt;div class="container"&gt;
+&lt;section&gt;&lt;h2&gt;Departments&lt;/h2&gt;&lt;table&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;Department&lt;/th&gt;&lt;th&gt;HOD&lt;/th&gt;&lt;th&gt;Faculty&lt;/th&gt;&lt;th&gt;Students&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;&lt;tr&gt;&lt;td&gt;Computer Science&lt;/td&gt;&lt;td&gt;Dr. Sharma&lt;/td&gt;&lt;td&gt;25&lt;/td&gt;&lt;td&gt;320&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;Electronics&lt;/td&gt;&lt;td&gt;Dr. Patel&lt;/td&gt;&lt;td&gt;20&lt;/td&gt;&lt;td&gt;280&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;Mechanical&lt;/td&gt;&lt;td&gt;Dr. Singh&lt;/td&gt;&lt;td&gt;22&lt;/td&gt;&lt;td&gt;300&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;Civil&lt;/td&gt;&lt;td&gt;Dr. Kumar&lt;/td&gt;&lt;td&gt;18&lt;/td&gt;&lt;td&gt;250&lt;/td&gt;&lt;/tr&gt;&lt;/tbody&gt;&lt;/table&gt;&lt;/section&gt;
+&lt;section&gt;&lt;h2&gt;Courses Offered&lt;/h2&gt;&lt;h3&gt;Undergraduate (Unordered List)&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;B.Tech CS&lt;/li&gt;&lt;li&gt;B.Tech ECE&lt;/li&gt;&lt;li&gt;B.Tech ME&lt;/li&gt;&lt;li&gt;B.Tech CE&lt;/li&gt;&lt;li&gt;BCA&lt;/li&gt;&lt;/ul&gt;&lt;h3&gt;Admission Process (Ordered List)&lt;/h3&gt;&lt;ol&gt;&lt;li&gt;Fill application&lt;/li&gt;&lt;li&gt;Entrance exam&lt;/li&gt;&lt;li&gt;Counseling&lt;/li&gt;&lt;li&gt;Document verification&lt;/li&gt;&lt;li&gt;Pay fee&lt;/li&gt;&lt;/ol&gt;&lt;/section&gt;
+&lt;section&gt;&lt;h2&gt;Campus Gallery&lt;/h2&gt;&lt;div class="image-gallery"&gt;&lt;img src="https://via.placeholder.com/300x200/667eea/ffffff?text=Main+Building" alt="Main"&gt;&lt;img src="https://via.placeholder.com/300x200/764ba2/ffffff?text=Library" alt="Library"&gt;&lt;img src="https://via.placeholder.com/300x200/6B8DD6/ffffff?text=Lab" alt="Lab"&gt;&lt;/div&gt;&lt;/section&gt;
+&lt;section&gt;&lt;h2&gt;Inquiry Form&lt;/h2&gt;&lt;form onsubmit="alert('Submitted!'); return false;"&gt;&lt;input type="text" placeholder="Name" required&gt;&lt;input type="email" placeholder="Email" required&gt;&lt;input type="tel" placeholder="Phone" required&gt;&lt;select required&gt;&lt;option value=""&gt;Select Dept&lt;/option&gt;&lt;option&gt;CSE&lt;/option&gt;&lt;option&gt;ECE&lt;/option&gt;&lt;option&gt;ME&lt;/option&gt;&lt;/select&gt;&lt;textarea rows="4" placeholder="Query"&gt;&lt;/textarea&gt;&lt;button type="submit"&gt;Submit&lt;/button&gt;&lt;/form&gt;&lt;/section&gt;
+&lt;/div&gt;&lt;/body&gt;&lt;/html&gt;
+
+--- RUN: start college_portal.html ---
+
+
+===============================================================
+EXPERIMENT 4b: AJAX FEEDBACK SYSTEM (Single HTML)
+===============================================================
+
+type nul > ajax_feedback.html
+
+========== ajax_feedback.html ==========
+&lt;!DOCTYPE html&gt;&lt;html lang="en"&gt;&lt;head&gt;&lt;meta charset="UTF-8"&gt;&lt;meta name="viewport" content="width=device-width, initial-scale=1.0"&gt;&lt;title&gt;AJAX Feedback&lt;/title&gt;
+&lt;style&gt;*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Segoe UI',sans-serif;background:#1a1a2e;color:#fff;display:flex;justify-content:center;padding:40px 20px;min-height:100vh}.wrapper{max-width:700px;width:100%}h1{color:#e94560;text-align:center;margin-bottom:30px}.feedback-form{background:#16213e;padding:30px;border-radius:12px;margin-bottom:30px}.feedback-form input,.feedback-form textarea{width:100%;padding:12px;margin-bottom:15px;border-radius:8px;border:1px solid #333;background:#0f3460;color:#fff;font-size:1rem}.feedback-form button{width:100%;padding:12px;background:#e94560;color:#fff;border:none;border-radius:8px;cursor:pointer}.feedback-item{background:#16213e;padding:20px;border-radius:10px;margin-bottom:12px;border-left:4px solid #e94560;animation:fadeIn 0.4s}.feedback-item .name{color:#e94560;font-weight:bold}.feedback-item .comment{color:#ccc;margin-top:8px}.success-msg{background:#4caf50;padding:10px;border-radius:8px;margin-bottom:15px;display:none;text-align:center}@keyframes fadeIn{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:translateY(0)}}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+&lt;div class="wrapper"&gt;&lt;h1&gt;Online Feedback System&lt;/h1&gt;
+&lt;div class="feedback-form"&gt;&lt;div class="success-msg" id="successMsg"&gt;Submitted!&lt;/div&gt;
+&lt;input type="text" id="userName" placeholder="Name"&gt;&lt;input type="email" id="userEmail" placeholder="Email"&gt;&lt;textarea id="userComment" rows="4" placeholder="Feedback..."&gt;&lt;/textarea&gt;&lt;button onclick="submitFeedback()"&gt;Submit&lt;/button&gt;&lt;/div&gt;
+&lt;h2 style="color:#e94560;margin-bottom:15px"&gt;Recent Feedback&lt;/h2&gt;&lt;div id="feedbackContainer"&gt;&lt;/div&gt;&lt;/div&gt;
+&lt;script&gt;let feedbacks=[];function submitFeedback(){const name=document.getElementById('userName').value.trim();const email=document.getElementById('userEmail').value.trim();const comment=document.getElementById('userComment').value.trim();if(!name||!email||!comment){alert('Fill all fields');return;}const xhr=new XMLHttpRequest();xhr.open('POST','#',true);xhr.setRequestHeader('Content-Type','application/json');xhr.onreadystatechange=function(){if(xhr.readyState===4){feedbacks.unshift({name,email,comment,time:new Date().toLocaleString()});displayFeedbacks();const msg=document.getElementById('successMsg');msg.style.display='block';setTimeout(()=&gt;msg.style.display='none',3000);document.getElementById('userName').value='';document.getElementById('userEmail').value='';document.getElementById('userComment').value='';}};xhr.send(JSON.stringify({name,email,comment}));xhr.onreadystatechange();}function displayFeedbacks(){document.getElementById('feedbackContainer').innerHTML=feedbacks.map(f=&gt;`&lt;div class="feedback-item"&gt;&lt;span class="name"&gt;${f.name}&lt;/span&gt; (${f.email})&lt;p class="comment"&gt;${f.comment}&lt;/p&gt;&lt;p style="color:#555;font-size:0.8rem;margin-top:8px"&gt;${f.time}&lt;/p&gt;&lt;/div&gt;`).join('');}&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;
+
+--- RUN: start ajax_feedback.html ---
+
+
+===============================================================
+EXPERIMENT 5a: THREE IMAGES SIDE BY SIDE (Bootstrap)
+===============================================================
+
+type nul > images_bootstrap.html
+
+========== images_bootstrap.html ==========
+&lt;!DOCTYPE html&gt;&lt;html lang="en"&gt;&lt;head&gt;&lt;meta charset="UTF-8"&gt;&lt;meta name="viewport" content="width=device-width, initial-scale=1.0"&gt;&lt;title&gt;Images Side by Side&lt;/title&gt;
+&lt;link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet"&gt;
+&lt;style&gt;body{background:#f8f9fa}.img-card{border-radius:12px;overflow:hidden;box-shadow:0 4px 15px rgba(0,0,0,0.1);transition:transform 0.3s}.img-card:hover{transform:translateY(-5px)}.img-card img{width:100%;height:250px;object-fit:cover}.img-card .card-body{padding:15px;text-align:center}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+&lt;div class="container py-5"&gt;&lt;h1 class="text-center mb-4"&gt;Image Gallery&lt;/h1&gt;&lt;p class="text-center text-muted mb-5"&gt;Three images using Bootstrap grid&lt;/p&gt;
+&lt;div class="row g-4"&gt;
+&lt;div class="col-md-4"&gt;&lt;div class="img-card"&gt;&lt;img src="https://via.placeholder.com/400x250/6C63FF/ffffff?text=Image+1" class="img-fluid"&gt;&lt;div class="card-body"&gt;&lt;h5&gt;Mountain&lt;/h5&gt;&lt;p class="text-muted"&gt;Beautiful view&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;&lt;/div&gt;
+&lt;div class="col-md-4"&gt;&lt;div class="img-card"&gt;&lt;img src="https://via.placeholder.com/400x250/E94560/ffffff?text=Image+2" class="img-fluid"&gt;&lt;div class="card-body"&gt;&lt;h5&gt;Ocean&lt;/h5&gt;&lt;p class="text-muted"&gt;Serene waves&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;&lt;/div&gt;
+&lt;div class="col-md-4"&gt;&lt;div class="img-card"&gt;&lt;img src="https://via.placeholder.com/400x250/4CAF50/ffffff?text=Image+3" class="img-fluid"&gt;&lt;div class="card-body"&gt;&lt;h5&gt;Forest&lt;/h5&gt;&lt;p class="text-muted"&gt;Green trail&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;&lt;/div&gt;
+&lt;/div&gt;&lt;/div&gt;
+&lt;script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"&gt;&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;
+
+--- RUN: start images_bootstrap.html ---
+
+
+===============================================================
+EXPERIMENT 5b: NEWS ARTICLE PAGE (Single HTML)
+===============================================================
+
+type nul > news_article.html
+
+========== news_article.html ==========
+&lt;!DOCTYPE html&gt;&lt;html lang="en"&gt;&lt;head&gt;&lt;meta charset="UTF-8"&gt;&lt;meta name="viewport" content="width=device-width, initial-scale=1.0"&gt;&lt;title&gt;News Article&lt;/title&gt;
+&lt;style&gt;*{margin:0;padding:0;box-sizing:border-box}body{font-family:Georgia,serif;background:#fafafa;color:#333;line-height:1.8}header{background:#1a1a2e;padding:15px 30px;display:flex;justify-content:space-between;align-items:center}header .logo{color:#e94560;font-size:1.5rem;font-weight:bold}header nav a{color:#ccc;text-decoration:none;margin-left:25px}.article-container{max-width:750px;margin:40px auto;padding:0 20px}.category{color:#e94560;font-size:0.85rem;font-weight:bold;text-transform:uppercase}h1{font-size:2.5rem;margin:15px 0;line-height:1.3;color:#1a1a2e}.meta{color:#888;font-size:0.9rem;margin-bottom:25px;padding-bottom:20px;border-bottom:1px solid #ddd}.meta .author{color:#333;font-weight:bold}.article-body p{margin-bottom:20px;font-size:1.1rem}.article-body blockquote{border-left:4px solid #e94560;padding:15px 20px;margin:25px 0;background:#f0f0f5;font-style:italic;color:#555}.article-img{width:100%;border-radius:8px;margin:25px 0}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+&lt;header&gt;&lt;div class="logo"&gt;TechToday&lt;/div&gt;&lt;nav&gt;&lt;a href="#"&gt;Home&lt;/a&gt;&lt;a href="#"&gt;Technology&lt;/a&gt;&lt;a href="#"&gt;Science&lt;/a&gt;&lt;/nav&gt;&lt;/header&gt;
+&lt;div class="article-container"&gt;&lt;span class="category"&gt;Technology&lt;/span&gt;
+&lt;h1&gt;The AI Revolution: How AI Is Reshaping Every Industry in 2025&lt;/h1&gt;
+&lt;div class="meta"&gt;By &lt;span class="author"&gt;Rajesh Kumar&lt;/span&gt; | Published: May 29, 2025&lt;/div&gt;
+&lt;img src="https://via.placeholder.com/750x400/1a1a2e/ffffff?text=AI+Revolution" class="article-img"&gt;
+&lt;div class="article-body"&gt;&lt;p&gt;AI has moved beyond research labs into everyday business operations, transforming healthcare, autonomous vehicles, and more.&lt;/p&gt;
+&lt;blockquote&gt;"AI isn't just a competitive advantage — it's a necessity." — Dr. Priya Mehta&lt;/blockquote&gt;
+&lt;p&gt;Education sees 40% improvement through adaptive AI learning platforms. However, ethical considerations around bias and privacy demand careful regulation.&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;&lt;/body&gt;&lt;/html&gt;
+
+--- RUN: start news_article.html ---
+
+
+===============================================================
+EXPERIMENT 6a: FEEDBACK FORM (Single HTML)
+===============================================================
+
+type nul > feedback_form.html
+
+========== feedback_form.html ==========
+&lt;!DOCTYPE html&gt;&lt;html lang="en"&gt;&lt;head&gt;&lt;meta charset="UTF-8"&gt;&lt;meta name="viewport" content="width=device-width, initial-scale=1.0"&gt;&lt;title&gt;Feedback Form&lt;/title&gt;
+&lt;style&gt;*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Segoe UI',sans-serif;background:linear-gradient(135deg,#667eea,#764ba2);min-height:100vh;display:flex;justify-content:center;align-items:center;padding:20px}.form-container{background:#fff;padding:40px;border-radius:16px;box-shadow:0 20px 60px rgba(0,0,0,0.15);max-width:500px;width:100%}h1{color:#333;margin-bottom:5px}.subtitle{color:#888;margin-bottom:25px}.form-group{margin-bottom:20px}label{display:block;color:#555;margin-bottom:6px;font-weight:600}input[type="text"],input[type="email"],textarea{width:100%;padding:12px 15px;border:2px solid #e0e0e0;border-radius:10px;font-size:1rem;transition:border-color 0.3s}input:focus,textarea:focus{border-color:#667eea;outline:none}textarea{resize:vertical;min-height:120px}button{width:100%;padding:14px;background:linear-gradient(135deg,#667eea,#764ba2);color:#fff;border:none;border-radius:10px;font-size:1.1rem;cursor:pointer;font-weight:600}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+&lt;div class="form-container"&gt;&lt;h1&gt;Feedback&lt;/h1&gt;&lt;p class="subtitle"&gt;We'd love to hear from you!&lt;/p&gt;
+&lt;form onsubmit="alert('Thank you!'); return false;"&gt;
+&lt;div class="form-group"&gt;&lt;label&gt;Name&lt;/label&gt;&lt;input type="text" placeholder="Your name" required&gt;&lt;/div&gt;
+&lt;div class="form-group"&gt;&lt;label&gt;Email&lt;/label&gt;&lt;input type="email" placeholder="Your email" required&gt;&lt;/div&gt;
+&lt;div class="form-group"&gt;&lt;label&gt;Comments&lt;/label&gt;&lt;textarea placeholder="Write comments..." required&gt;&lt;/textarea&gt;&lt;/div&gt;
+&lt;button type="submit"&gt;Submit&lt;/button&gt;&lt;/form&gt;&lt;/div&gt;&lt;/body&gt;&lt;/html&gt;
+
+--- RUN: start feedback_form.html ---
+
+
+===============================================================
+EXPERIMENT 6b: NAVBAR WITH HOVER (Single HTML)
+===============================================================
+
+type nul > navbar_hover.html
+
+========== navbar_hover.html ==========
+&lt;!DOCTYPE html&gt;&lt;html lang="en"&gt;&lt;head&gt;&lt;meta charset="UTF-8"&gt;&lt;meta name="viewport" content="width=device-width, initial-scale=1.0"&gt;&lt;title&gt;Navbar Hover&lt;/title&gt;
+&lt;style&gt;*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Segoe UI',sans-serif;background:#f0f0f0}nav{background:linear-gradient(135deg,#1a1a2e,#16213e);padding:0 30px;box-shadow:0 4px 15px rgba(0,0,0,0.3)}nav ul{list-style:none;display:flex;align-items:center;max-width:1000px;margin:0 auto}nav ul li a{display:block;color:#c9d1d9;text-decoration:none;padding:18px 22px;transition:color 0.3s,background 0.3s;position:relative}nav ul li a:hover{color:#61dafb;background:rgba(97,218,251,0.08)}nav ul li a::after{content:'';position:absolute;bottom:0;left:50%;width:0;height:3px;background:#61dafb;transition:all 0.3s;transform:translateX(-50%)}nav ul li a:hover::after{width:80%}.logo a{color:#61dafb!important;font-size:1.3rem!important;font-weight:bold!important}.content{max-width:800px;margin:50px auto;padding:30px;background:#fff;border-radius:10px}.content h1{color:#1a1a2e;margin-bottom:10px}.content p{color:#666;line-height:1.8}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+&lt;nav&gt;&lt;ul&gt;&lt;li class="logo"&gt;&lt;a href="#"&gt;MyWebsite&lt;/a&gt;&lt;/li&gt;&lt;li&gt;&lt;a href="#"&gt;Home&lt;/a&gt;&lt;/li&gt;&lt;li&gt;&lt;a href="#"&gt;About&lt;/a&gt;&lt;/li&gt;&lt;li&gt;&lt;a href="#"&gt;Services&lt;/a&gt;&lt;/li&gt;&lt;li&gt;&lt;a href="#"&gt;Portfolio&lt;/a&gt;&lt;/li&gt;&lt;li&gt;&lt;a href="#"&gt;Contact&lt;/a&gt;&lt;/li&gt;&lt;/ul&gt;&lt;/nav&gt;
+&lt;div class="content"&gt;&lt;h1&gt;Navbar with Hover Effects&lt;/h1&gt;&lt;p&gt;Links change color on hover with animated underline using CSS transitions.&lt;/p&gt;&lt;/div&gt;&lt;/body&gt;&lt;/html&gt;
+
+--- RUN: start navbar_hover.html ---
+
+
+===============================================================
+EXPERIMENT 7a: REACT STUDENT RESULT MANAGEMENT
+Only 1 file: src/App.js (no backend needed)
+===============================================================
+
+--- TERMINAL SETUP ---
+npx create-react-app student-result-system
+cd student-result-system
+
+--- FILE: src/App.js ---
+
+import React, { useState } from 'react';
+
+function App() {
+  const [students, setStudents] = useState([]);
+  const [search, setSearch] = useState('');
+  const [form, setForm] = useState({ name:'', rollNo:'', math:'', science:'', english:'', hindi:'', cs:'' });
+
+  const handleChange = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+
+  const addStudent = (e) => {
+    e.preventDefault();
+    const subjects = [{name:'Math',marks:parseInt(form.math)},{name:'Science',marks:parseInt(form.science)},{name:'English',marks:parseInt(form.english)},{name:'Hindi',marks:parseInt(form.hindi)},{name:'CS',marks:parseInt(form.cs)}];
+    const total = subjects.reduce((s,sub)=>s+sub.marks, 0);
+    const pct = (total/500*100).toFixed(1);
+    const grade = pct>=90?'A+':pct>=80?'A':pct>=70?'B':pct>=60?'C':pct>=50?'D':'F';
+    setStudents([...students, { id:Date.now(), name:form.name, rollNo:form.rollNo, subjects, total, percentage:pct, grade }]);
+    setForm({ name:'', rollNo:'', math:'', science:'', english:'', hindi:'', cs:'' });
+  };
+
+  const deleteStudent = (id) => setStudents(students.filter(s=>s.id!==id));
+  const filtered = students.filter(s=>s.name.toLowerCase().includes(search.toLowerCase())||s.rollNo.toLowerCase().includes(search.toLowerCase()));
+
+  const inp = { width:'100%', padding:'10px 14px', borderRadius:'8px', border:'1px solid #333', background:'#1a1a2e', color:'#fff' };
+
+  return (
+    &lt;div style={{ background:'#0f3460', minHeight:'100vh', padding:'30px 20px' }}&gt;
+      &lt;div style={{ maxWidth:'1100px', margin:'0 auto' }}&gt;
+        &lt;h1 style={{ color:'#e94560', textAlign:'center', marginBottom:'30px' }}&gt;Student Result Management System&lt;/h1&gt;
+
+        &lt;form onSubmit={addStudent} style={{ background:'#16213e', padding:'25px', borderRadius:'16px', marginBottom:'25px' }}&gt;
+          &lt;h2 style={{ color:'#e94560', marginBottom:'20px' }}&gt;Add Student Result&lt;/h2&gt;
+          &lt;div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'12px', marginBottom:'15px' }}&gt;
+            &lt;input name="name" placeholder="Student Name" value={form.name} onChange={handleChange} required style={inp} /&gt;
+            &lt;input name="rollNo" placeholder="Roll Number" value={form.rollNo} onChange={handleChange} required style={inp} /&gt;
+          &lt;/div&gt;
+          &lt;div style={{ display:'grid', gridTemplateColumns:'repeat(5,1fr)', gap:'10px', marginBottom:'15px' }}&gt;
+            &lt;input name="math" type="number" placeholder="Math" min="0" max="100" value={form.math} onChange={handleChange} required style={inp} /&gt;
+            &lt;input name="science" type="number" placeholder="Science" min="0" max="100" value={form.science} onChange={handleChange} required style={inp} /&gt;
+            &lt;input name="english" type="number" placeholder="English" min="0" max="100" value={form.english} onChange={handleChange} required style={inp} /&gt;
+            &lt;input name="hindi" type="number" placeholder="Hindi" min="0" max="100" value={form.hindi} onChange={handleChange} required style={inp} /&gt;
+            &lt;input name="cs" type="number" placeholder="CS" min="0" max="100" value={form.cs} onChange={handleChange} required style={inp} /&gt;
+          &lt;/div&gt;
+          &lt;button type="submit" style={{ width:'100%', padding:'12px', background:'#e94560', color:'#fff', border:'none', borderRadius:'10px', cursor:'pointer', fontWeight:'bold' }}&gt;Add Result&lt;/button&gt;
+        &lt;/form&gt;
+
+        &lt;input placeholder="Search by name or roll..." value={search} onChange={e=&gt;setSearch(e.target.value)} style={{ width:'100%', padding:'12px 18px', borderRadius:'10px', border:'1px solid #333', background:'#16213e', color:'#fff', marginBottom:'20px' }} /&gt;
+
+        {filtered.length===0?&lt;p style={{ color:'#888', textAlign:'center', padding:'30px' }}&gt;No results yet.&lt;/p&gt;:
+        &lt;div style={{ overflowX:'auto' }}&gt;
+          &lt;table style={{ width:'100%', borderCollapse:'collapse', background:'#16213e', borderRadius:'12px', overflow:'hidden' }}&gt;
+            &lt;thead&gt;&lt;tr style={{ background:'#0f3460' }}&gt;
+              {['Roll','Name','Math','Sci','Eng','Hindi','CS','Total','%','Grade',''].map(h=&gt;&lt;th key={h} style={{ padding:'14px 12px', color:'#e94560', fontSize:'0.85rem', textAlign:'center' }}&gt;{h}&lt;/th&gt;)}
+            &lt;/tr&gt;&lt;/thead&gt;
+            &lt;tbody&gt;{filtered.map(s=&gt;(
+              &lt;tr key={s.id} style={{ borderBottom:'1px solid #1a1a3e' }}&gt;
+                &lt;td style={{ padding:'12px', textAlign:'center', color:'#ccc' }}&gt;{s.rollNo}&lt;/td&gt;
+                &lt;td style={{ padding:'12px', color:'#fff', fontWeight:'600' }}&gt;{s.name}&lt;/td&gt;
+                {s.subjects.map((sub,i)=&gt;&lt;td key={i} style={{ padding:'12px', textAlign:'center', color:sub.marks&lt;40?'#ff6b6b':'#ccc' }}&gt;{sub.marks}&lt;/td&gt;)}
+                &lt;td style={{ padding:'12px', textAlign:'center', color:'#fff', fontWeight:'bold' }}&gt;{s.total}&lt;/td&gt;
+                &lt;td style={{ padding:'12px', textAlign:'center', color:'#61dafb', fontWeight:'bold' }}&gt;{s.percentage}%&lt;/td&gt;
+                &lt;td style={{ padding:'12px', textAlign:'center' }}&gt;&lt;span style={{ background:s.grade==='A+'||s.grade==='A'?'#4caf50':s.grade==='F'?'#f44336':'#ff9800', color:'#fff', padding:'4px 12px', borderRadius:'12px', fontSize:'0.8rem' }}&gt;{s.grade}&lt;/span&gt;&lt;/td&gt;
+                &lt;td style={{ padding:'12px', textAlign:'center' }}&gt;&lt;button onClick={()=&gt;deleteStudent(s.id)} style={{ background:'#e94560', color:'#fff', border:'none', padding:'6px 14px', borderRadius:'6px', cursor:'pointer' }}&gt;Del&lt;/button&gt;&lt;/td&gt;
+              &lt;/tr&gt;
+            ))}&lt;/tbody&gt;
+          &lt;/table&gt;
+        &lt;/div&gt;}
+      &lt;/div&gt;
+    &lt;/div&gt;
+  );
+}
+export default App;
+
+--- RUN: cd student-result-system &amp;&amp; npm start ---
+
+
+===============================================================
+EXPERIMENT 7b: CARD LAYOUT WITH FLEXBOX (Single HTML)
+===============================================================
+
+type nul > card_flexbox.html
+
+========== card_flexbox.html ==========
+&lt;!DOCTYPE html&gt;&lt;html lang="en"&gt;&lt;head&gt;&lt;meta charset="UTF-8"&gt;&lt;meta name="viewport" content="width=device-width, initial-scale=1.0"&gt;&lt;title&gt;Card Flexbox&lt;/title&gt;
+&lt;style&gt;*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Segoe UI',sans-serif;background:#f0f2f5;padding:40px 20px}h1{text-align:center;color:#333;margin-bottom:30px}.card-container{display:flex;flex-wrap:wrap;justify-content:center;gap:25px;max-width:1000px;margin:0 auto}.card{background:#fff;border:1px solid #e0e0e0;border-radius:14px;padding:30px 25px;width:280px;text-align:center;box-shadow:0 4px 15px rgba(0,0,0,0.08);transition:transform 0.3s,box-shadow 0.3s}.card:hover{transform:translateY(-8px);box-shadow:0 12px 35px rgba(0,0,0,0.15)}.card .icon{width:70px;height:70px;border-radius:50%;display:flex;align-items:center;justify-content:center;margin:0 auto 15px;font-size:2rem}.card:nth-child(1) .icon{background:#e3f2fd}.card:nth-child(2) .icon{background:#fce4ec}.card:nth-child(3) .icon{background:#e8f5e9}.card h3{color:#333;margin-bottom:10px}.card p{color:#777;line-height:1.6}.card .btn{display:inline-block;margin-top:15px;padding:10px 25px;background:linear-gradient(135deg,#667eea,#764ba2);color:#fff;text-decoration:none;border-radius:25px}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+&lt;h1&gt;Card Layout using Flexbox&lt;/h1&gt;
+&lt;div class="card-container"&gt;
+&lt;div class="card"&gt;&lt;div class="icon"&gt;🎨&lt;/div&gt;&lt;h3&gt;UI/UX Design&lt;/h3&gt;&lt;p&gt;Create beautiful interfaces with modern design.&lt;/p&gt;&lt;a href="#" class="btn"&gt;Learn More&lt;/a&gt;&lt;/div&gt;
+&lt;div class="card"&gt;&lt;div class="icon"&gt;💻&lt;/div&gt;&lt;h3&gt;Web Dev&lt;/h3&gt;&lt;p&gt;Build responsive sites with HTML, CSS, JS.&lt;/p&gt;&lt;a href="#" class="btn"&gt;Learn More&lt;/a&gt;&lt;/div&gt;
+&lt;div class="card"&gt;&lt;div class="icon"&gt;📱&lt;/div&gt;&lt;h3&gt;Mobile Apps&lt;/h3&gt;&lt;p&gt;Cross-platform apps with React Native.&lt;/p&gt;&lt;a href="#" class="btn"&gt;Learn More&lt;/a&gt;&lt;/div&gt;
+&lt;/div&gt;&lt;/body&gt;&lt;/html&gt;
+
+--- RUN: start card_flexbox.html ---
+
+
+===============================================================
+EXPERIMENT 8a: RESPONSIVE HAMBURGER MENU (Single HTML)
+===============================================================
+
+type nul > hamburger_menu.html
+
+========== hamburger_menu.html ==========
+&lt;!DOCTYPE html&gt;&lt;html lang="en"&gt;&lt;head&gt;&lt;meta charset="UTF-8"&gt;&lt;meta name="viewport" content="width=device-width, initial-scale=1.0"&gt;&lt;title&gt;Hamburger Menu&lt;/title&gt;
+&lt;style&gt;*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Segoe UI',sans-serif;background:#f5f5f5}nav{background:linear-gradient(135deg,#1a1a2e,#16213e);padding:15px 30px;display:flex;justify-content:space-between;align-items:center;position:relative}.logo{color:#61dafb;font-size:1.5rem;font-weight:bold}.nav-links{list-style:none;display:flex;gap:5px}.nav-links li a{color:#c9d1d9;text-decoration:none;padding:10px 18px;border-radius:6px;transition:all 0.3s;display:block}.nav-links li a:hover{background:rgba(97,218,251,0.1);color:#61dafb}.hamburger{display:none;flex-direction:column;cursor:pointer;gap:5px;background:none;border:none}.hamburger span{width:28px;height:3px;background:#61dafb;border-radius:3px;transition:all 0.3s}.hamburger.active span:nth-child(1){transform:rotate(45deg) translate(5px,6px)}.hamburger.active span:nth-child(2){opacity:0}.hamburger.active span:nth-child(3){transform:rotate(-45deg) translate(5px,-6px)}@media(max-width:768px){.hamburger{display:flex}.nav-links{display:none;flex-direction:column;position:absolute;top:100%;left:0;right:0;background:#16213e;padding:15px;box-shadow:0 10px 30px rgba(0,0,0,0.3);z-index:100}.nav-links.active{display:flex}.nav-links li a{padding:14px 20px;border-bottom:1px solid #1a1a3e}}.content{max-width:800px;margin:50px auto;padding:30px;background:#fff;border-radius:12px}.content h1{color:#1a1a2e;margin-bottom:15px}.content p{color:#666;line-height:1.8}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+&lt;nav&gt;&lt;div class="logo"&gt;MyBrand&lt;/div&gt;&lt;button class="hamburger" id="hamburger" onclick="toggleMenu()"&gt;&lt;span&gt;&lt;/span&gt;&lt;span&gt;&lt;/span&gt;&lt;span&gt;&lt;/span&gt;&lt;/button&gt;
+&lt;ul class="nav-links" id="navLinks"&gt;&lt;li&gt;&lt;a href="#"&gt;Home&lt;/a&gt;&lt;/li&gt;&lt;li&gt;&lt;a href="#"&gt;About&lt;/a&gt;&lt;/li&gt;&lt;li&gt;&lt;a href="#"&gt;Services&lt;/a&gt;&lt;/li&gt;&lt;li&gt;&lt;a href="#"&gt;Portfolio&lt;/a&gt;&lt;/li&gt;&lt;li&gt;&lt;a href="#"&gt;Contact&lt;/a&gt;&lt;/li&gt;&lt;/ul&gt;&lt;/nav&gt;
+&lt;div class="content"&gt;&lt;h1&gt;Responsive Hamburger Menu&lt;/h1&gt;&lt;p&gt;Resize below 768px to see the hamburger menu.&lt;/p&gt;&lt;/div&gt;
+&lt;script&gt;function toggleMenu(){document.getElementById('hamburger').classList.toggle('active');document.getElementById('navLinks').classList.toggle('active');}&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;
+
+--- RUN: start hamburger_menu.html ---
+
+
+===============================================================
+EXPERIMENT 8b: LOGIN FORM WITH VALIDATION (Single HTML)
+===============================================================
+
+type nul > login_form.html
+
+========== login_form.html ==========
+&lt;!DOCTYPE html&gt;&lt;html lang="en"&gt;&lt;head&gt;&lt;meta charset="UTF-8"&gt;&lt;meta name="viewport" content="width=device-width, initial-scale=1.0"&gt;&lt;title&gt;Login Form&lt;/title&gt;
+&lt;style&gt;*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Segoe UI',sans-serif;background:linear-gradient(135deg,#0f3460,#1a1a2e);min-height:100vh;display:flex;justify-content:center;align-items:center}.login-card{background:#16213e;padding:45px 40px;border-radius:20px;width:400px;box-shadow:0 25px 60px rgba(0,0,0,0.4)}.login-card h2{color:#61dafb;text-align:center;margin-bottom:30px}.form-group{margin-bottom:22px;position:relative}.form-group label{display:block;color:#8899a6;margin-bottom:8px}.form-group input{width:100%;padding:14px 18px;border:2px solid #333;border-radius:12px;background:#0f3460;color:#fff;font-size:1rem;transition:border-color 0.3s}.form-group input:focus{border-color:#61dafb;outline:none}.form-group input.error{border-color:#e94560;animation:shake 0.4s}.form-group input.success{border-color:#4caf50}.error-msg{color:#e94560;font-size:0.8rem;margin-top:5px;display:none}.error-msg.show{display:block}@keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}.login-btn{width:100%;padding:14px;background:#61dafb;color:#0f3460;border:none;border-radius:12px;font-size:1.1rem;font-weight:bold;cursor:pointer}.toggle-password{position:absolute;right:15px;top:42px;cursor:pointer;color:#666}.links{text-align:center;margin-top:20px}.links a{color:#61dafb;text-decoration:none}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+&lt;div class="login-card"&gt;&lt;h2&gt;Login&lt;/h2&gt;
+&lt;form onsubmit="return validateForm(event)"&gt;
+&lt;div class="form-group"&gt;&lt;label&gt;Email&lt;/label&gt;&lt;input type="text" id="email" placeholder="Enter email"&gt;&lt;p class="error-msg" id="emailError"&gt;Enter a valid email&lt;/p&gt;&lt;/div&gt;
+&lt;div class="form-group"&gt;&lt;label&gt;Password&lt;/label&gt;&lt;input type="password" id="password" placeholder="Enter password"&gt;&lt;span class="toggle-password" onclick="togglePassword()"&gt;👁&lt;/span&gt;&lt;p class="error-msg" id="passError"&gt;Min 6 characters&lt;/p&gt;&lt;/div&gt;
+&lt;button type="submit" class="login-btn"&gt;Login&lt;/button&gt;&lt;/form&gt;
+&lt;div class="links"&gt;&lt;a href="#"&gt;Forgot Password?&lt;/a&gt; | &lt;a href="#"&gt;Register&lt;/a&gt;&lt;/div&gt;&lt;/div&gt;
+&lt;script&gt;function validateForm(e){e.preventDefault();let valid=true;const email=document.getElementById('email'),password=document.getElementById('password');email.classList.remove('error','success');password.classList.remove('error','success');document.getElementById('emailError').classList.remove('show');document.getElementById('passError').classList.remove('show');if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value)){email.classList.add('error');document.getElementById('emailError').classList.add('show');valid=false;}else email.classList.add('success');if(password.value.length&lt;6){password.classList.add('error');document.getElementById('passError').classList.add('show');valid=false;}else password.classList.add('success');if(valid)alert('Login Successful!');return false;}function togglePassword(){const p=document.getElementById('password');p.type=p.type==='password'?'text':'password';}&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;
+
+--- RUN: start login_form.html ---
+
+
+===============================================================
+EXPERIMENT 9a: SESSION USER COUNTER (Single HTML)
+===============================================================
+
+type nul > session_counter.html
+
+========== session_counter.html ==========
+&lt;!DOCTYPE html&gt;&lt;html lang="en"&gt;&lt;head&gt;&lt;meta charset="UTF-8"&gt;&lt;meta name="viewport" content="width=device-width, initial-scale=1.0"&gt;&lt;title&gt;Session Counter&lt;/title&gt;
+&lt;style&gt;*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Segoe UI',sans-serif;background:#1a1a2e;color:#fff;min-height:100vh;display:flex;justify-content:center;align-items:center;padding:20px}.container{max-width:600px;width:100%;text-align:center}h1{color:#61dafb;margin-bottom:30px}.stats-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:30px}.stat-card{background:#16213e;padding:30px;border-radius:16px}.stat-card h3{color:#8899a6;margin-bottom:10px}.stat-card .value{font-size:3rem;font-weight:bold;color:#61dafb}.stat-card:nth-child(2) .value{color:#4caf50}.login-section{background:#16213e;padding:25px;border-radius:16px;margin-bottom:20px}.login-section input{padding:12px 18px;border-radius:10px;border:1px solid #333;background:#0f3460;color:#fff;width:200px;margin-right:10px}.login-section button{padding:12px 25px;border:none;border-radius:10px;cursor:pointer;font-weight:bold;margin:5px}.btn-login{background:#4caf50;color:#fff}.btn-logout{background:#e94560;color:#fff}.user-list{background:#16213e;padding:20px;border-radius:16px;text-align:left}.user-item{display:flex;justify-content:space-between;padding:10px 15px;background:#0f3460;border-radius:8px;margin-bottom:8px}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+&lt;div class="container"&gt;&lt;h1&gt;User Session Counter&lt;/h1&gt;
+&lt;div class="stats-grid"&gt;&lt;div class="stat-card"&gt;&lt;h3&gt;Total Logins&lt;/h3&gt;&lt;div class="value" id="totalLogins"&gt;0&lt;/div&gt;&lt;/div&gt;&lt;div class="stat-card"&gt;&lt;h3&gt;Active&lt;/h3&gt;&lt;div class="value" id="activeUsers"&gt;0&lt;/div&gt;&lt;/div&gt;&lt;/div&gt;
+&lt;div class="login-section"&gt;&lt;input type="text" id="username" placeholder="Username"&gt;&lt;button class="btn-login" onclick="loginUser()"&gt;Login&lt;/button&gt;&lt;button class="btn-logout" onclick="logoutUser()"&gt;Logout&lt;/button&gt;&lt;/div&gt;
+&lt;div class="user-list"&gt;&lt;h3 style="color:#e94560;margin-bottom:15px"&gt;Active Users&lt;/h3&gt;&lt;div id="userListContainer"&gt;&lt;p style="color:#555"&gt;No users&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;&lt;/div&gt;
+&lt;script&gt;let loggedInUsers=JSON.parse(sessionStorage.getItem('loggedInUsers')||'[]');let totalLoginCount=parseInt(sessionStorage.getItem('totalLogins')||'0');function updateDisplay(){document.getElementById('totalLogins').textContent=totalLoginCount;document.getElementById('activeUsers').textContent=loggedInUsers.length;const c=document.getElementById('userListContainer');c.innerHTML=loggedInUsers.length===0?'&lt;p style="color:#555"&gt;No users&lt;/p&gt;':loggedInUsers.map(u=&gt;`&lt;div class="user-item"&gt;&lt;span&gt;${u.name}&lt;/span&gt;&lt;span style="color:#666"&gt;${u.loginTime}&lt;/span&gt;&lt;/div&gt;`).join('');}function loginUser(){const input=document.getElementById('username');const name=input.value.trim();if(!name){alert('Enter username');return;}if(loggedInUsers.find(u=&gt;u.name===name)){alert('Already logged in');return;}loggedInUsers.push({name,loginTime:new Date().toLocaleTimeString()});totalLoginCount++;sessionStorage.setItem('loggedInUsers',JSON.stringify(loggedInUsers));sessionStorage.setItem('totalLogins',totalLoginCount.toString());input.value='';updateDisplay();}function logoutUser(){const input=document.getElementById('username');const name=input.value.trim();if(!name){alert('Enter username');return;}const i=loggedInUsers.findIndex(u=&gt;u.name===name);if(i===-1){alert('Not found');return;}loggedInUsers.splice(i,1);sessionStorage.setItem('loggedInUsers',JSON.stringify(loggedInUsers));input.value='';updateDisplay();}updateDisplay();&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;
+
+--- RUN: start session_counter.html ---
+
+
+===============================================================
+EXPERIMENT 9b: CSS BOX ANIMATION (Single HTML)
+===============================================================
+
+type nul > box_animation.html
+
+========== box_animation.html ==========
+&lt;!DOCTYPE html&gt;&lt;html lang="en"&gt;&lt;head&gt;&lt;meta charset="UTF-8"&gt;&lt;meta name="viewport" content="width=device-width, initial-scale=1.0"&gt;&lt;title&gt;Box Animation&lt;/title&gt;
+&lt;style&gt;*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Segoe UI',sans-serif;background:#1a1a2e;color:#fff;min-height:100vh;padding:40px 20px}h1{text-align:center;color:#61dafb;margin-bottom:40px}.track{width:90%;max-width:900px;margin:0 auto 30px;height:120px;background:#16213e;border-radius:12px;position:relative;overflow:hidden}.box{width:80px;height:80px;border-radius:12px;position:absolute;top:50%;transform:translateY(-50%);display:flex;align-items:center;justify-content:center;font-weight:bold}.box1{background:linear-gradient(135deg,#e94560,#c73e54);animation:moveRight 3s linear infinite}.box2{background:linear-gradient(135deg,#61dafb,#4fa8c9);animation:moveRight 3s ease-in-out infinite}.box3{background:linear-gradient(135deg,#4caf50,#388e3c);animation:moveRight 3s ease-in-out infinite,colorChange 3s infinite}@keyframes moveRight{0%{left:10px}50%{left:calc(100% - 90px)}100%{left:10px}}@keyframes colorChange{0%{background:#4caf50}33%{background:#ff9800}66%{background:#9c27b0}100%{background:#4caf50}}.label{text-align:center;color:#888;margin-bottom:10px}.controls{text-align:center;margin-top:20px}.controls button{padding:12px 30px;margin:5px;border:none;border-radius:10px;cursor:pointer;font-weight:bold}.btn-pause{background:#e94560;color:#fff}.btn-play{background:#4caf50;color:#fff}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+&lt;h1&gt;CSS Box Animation&lt;/h1&gt;
+&lt;p class="label"&gt;Linear&lt;/p&gt;&lt;div class="track"&gt;&lt;div class="box box1"&gt;Linear&lt;/div&gt;&lt;/div&gt;
+&lt;p class="label"&gt;Ease-In-Out&lt;/p&gt;&lt;div class="track"&gt;&lt;div class="box box2"&gt;Ease&lt;/div&gt;&lt;/div&gt;
+&lt;p class="label"&gt;Color Change&lt;/p&gt;&lt;div class="track"&gt;&lt;div class="box box3"&gt;Color&lt;/div&gt;&lt;/div&gt;
+&lt;div class="controls"&gt;&lt;button class="btn-pause" onclick="document.querySelectorAll('.box').forEach(b=&gt;b.style.animationPlayState='paused')"&gt;Pause&lt;/button&gt;&lt;button class="btn-play" onclick="document.querySelectorAll('.box').forEach(b=&gt;b.style.animationPlayState='running')"&gt;Play&lt;/button&gt;&lt;/div&gt;&lt;/body&gt;&lt;/html&gt;
+
+--- RUN: start box_animation.html ---
+
+
+===============================================================
+EXPERIMENT 10a: REACT COURSE REGISTRATION
+Only 1 file: src/App.js (no backend needed)
+===============================================================
+
+--- TERMINAL SETUP ---
+npx create-react-app course-registration
+cd course-registration
+
+--- FILE: src/App.js ---
+
+import React, { useState } from 'react';
+
+function App() {
+  const [courses, setCourses] = useState([]);
+  const [editing, setEditing] = useState(null);
+  const [search, setSearch] = useState('');
+  const [form, setForm] = useState({ courseName:'', courseCode:'', instructor:'', credits:'', semester:'', capacity:'' });
+  const [editForm, setEditForm] = useState({});
+
+  const handleChange = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+
+  const addCourse = (e) => {
+    e.preventDefault();
+    setCourses([...courses, { ...form, id:Date.now(), credits:parseInt(form.credits), capacity:parseInt(form.capacity), enrolled:0 }]);
+    setForm({ courseName:'', courseCode:'', instructor:'', credits:'', semester:'', capacity:'' });
+  };
+
+  const deleteCourse = (id) => setCourses(courses.filter(c=>c.id!==id));
+  const enrollCourse = (id) => setCourses(courses.map(c=>c.id===id&amp;&amp;c.enrolled&lt;c.capacity?{...c,enrolled:c.enrolled+1}:c));
+  const saveCourse = () => { setCourses(courses.map(c=>c.id===editForm.id?{...editForm,credits:parseInt(editForm.credits),capacity:parseInt(editForm.capacity)}:c)); setEditing(null); };
+
+  const filtered = courses.filter(c=>c.courseName.toLowerCase().includes(search.toLowerCase())||c.courseCode.toLowerCase().includes(search.toLowerCase()));
+  const inp = { width:'100%', padding:'12px', borderRadius:'10px', border:'1px solid #333', background:'#1a1a2e', color:'#fff' };
+
+  return (
+    &lt;div style={{ background:'#12121a', minHeight:'100vh', padding:'30px 20px' }}&gt;
+      &lt;div style={{ maxWidth:'1100px', margin:'0 auto' }}&gt;
+        &lt;h1 style={{ color:'#6c63ff', textAlign:'center', marginBottom:'30px' }}&gt;Student Course Registration&lt;/h1&gt;
+
+        &lt;form onSubmit={addCourse} style={{ background:'#16213e', padding:'30px', borderRadius:'16px', marginBottom:'25px', border:'1px solid #333' }}&gt;
+          &lt;h2 style={{ color:'#6c63ff', marginBottom:'20px' }}&gt;Add New Course&lt;/h2&gt;
+          &lt;div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'12px' }}&gt;
+            &lt;input name="courseName" placeholder="Course Name" value={form.courseName} onChange={handleChange} required style={inp} /&gt;
+            &lt;input name="courseCode" placeholder="Code (CS101)" value={form.courseCode} onChange={handleChange} required style={inp} /&gt;
+            &lt;input name="instructor" placeholder="Instructor" value={form.instructor} onChange={handleChange} required style={inp} /&gt;
+            &lt;input name="credits" type="number" placeholder="Credits" min="1" max="6" value={form.credits} onChange={handleChange} required style={inp} /&gt;
+            &lt;select name="semester" value={form.semester} onChange={handleChange} required style={inp}&gt;
+              &lt;option value=""&gt;Select Semester&lt;/option&gt;
+              {[1,2,3,4,5,6,7,8].map(s=&gt;&lt;option key={s} value={s}&gt;Semester {s}&lt;/option&gt;)}
+            &lt;/select&gt;
+            &lt;input name="capacity" type="number" placeholder="Max Capacity" min="1" value={form.capacity} onChange={handleChange} required style={inp} /&gt;
+          &lt;/div&gt;
+          &lt;button type="submit" style={{ width:'100%', padding:'14px', background:'#6c63ff', color:'#fff', border:'none', borderRadius:'10px', cursor:'pointer', fontWeight:'bold', marginTop:'15px' }}&gt;Add Course&lt;/button&gt;
+        &lt;/form&gt;
+
+        &lt;input placeholder="Search courses..." value={search} onChange={e=&gt;setSearch(e.target.value)} style={{ width:'100%', padding:'14px 18px', borderRadius:'12px', border:'1px solid #333', background:'#16213e', color:'#fff', marginBottom:'25px' }} /&gt;
+
+        {filtered.length===0?&lt;p style={{ color:'#888', textAlign:'center', padding:'40px' }}&gt;No courses. Add one above!&lt;/p&gt;:
+        &lt;div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(320px,1fr))', gap:'18px' }}&gt;
+          {filtered.map(c=&gt;(
+            &lt;div key={c.id} style={{ background:'#16213e', borderRadius:'16px', padding:'25px', border:'1px solid #333' }}&gt;
+              &lt;span style={{ background:'#6c63ff', color:'#fff', padding:'3px 10px', borderRadius:'6px', fontSize:'0.75rem', fontWeight:'bold' }}&gt;{c.courseCode}&lt;/span&gt;
+              &lt;h3 style={{ color:'#fff', marginTop:'8px' }}&gt;{c.courseName}&lt;/h3&gt;
+              &lt;p style={{ color:'#aaa', marginTop:'5px' }}&gt;{c.instructor} | Sem {c.semester} | {c.credits} cr&lt;/p&gt;
+              &lt;p style={{ color:'#aaa' }}&gt;{c.enrolled}/{c.capacity} enrolled&lt;/p&gt;
+              &lt;div style={{ width:'100%', height:'6px', background:'#1a1a2e', borderRadius:'3px', margin:'10px 0' }}&gt;
+                &lt;div style={{ width:`${(c.enrolled/c.capacity)*100}%`, height:'100%', background:c.enrolled&gt;=c.capacity?'#e94560':'#4caf50', borderRadius:'3px' }}&gt;&lt;/div&gt;
+              &lt;/div&gt;
+              &lt;div style={{ display:'flex', gap:'8px' }}&gt;
+                &lt;button onClick={()=&gt;enrollCourse(c.id)} disabled={c.enrolled&gt;=c.capacity} style={{ flex:1, padding:'10px', background:c.enrolled&gt;=c.capacity?'#333':'#4caf50', color:'#fff', border:'none', borderRadius:'8px', cursor:c.enrolled&gt;=c.capacity?'not-allowed':'pointer' }}&gt;{c.enrolled&gt;=c.capacity?'Full':'Enroll'}&lt;/button&gt;
+                &lt;button onClick={()=&gt;{setEditing(c.id);setEditForm({...c});}} style={{ flex:1, padding:'10px', background:'#ff9800', color:'#fff', border:'none', borderRadius:'8px', cursor:'pointer' }}&gt;Edit&lt;/button&gt;
+                &lt;button onClick={()=&gt;deleteCourse(c.id)} style={{ flex:1, padding:'10px', background:'#e94560', color:'#fff', border:'none', borderRadius:'8px', cursor:'pointer' }}&gt;Delete&lt;/button&gt;
+              &lt;/div&gt;
+            &lt;/div&gt;
+          ))}
+        &lt;/div&gt;}
+
+        {editing&amp;&amp;&lt;div style={{ position:'fixed', top:0, left:0, right:0, bottom:0, background:'rgba(0,0,0,0.7)', display:'flex', justifyContent:'center', alignItems:'center', zIndex:1000 }}&gt;
+          &lt;div style={{ background:'#16213e', padding:'30px', borderRadius:'16px', width:'450px', border:'1px solid #333' }}&gt;
+            &lt;h2 style={{ color:'#ff9800', marginBottom:'20px' }}&gt;Edit Course&lt;/h2&gt;
+            &lt;div style={{ display:'grid', gap:'12px' }}&gt;
+              &lt;input value={editForm.courseName} onChange={e=&gt;setEditForm({...editForm,courseName:e.target.value})} style={inp} /&gt;
+              &lt;input value={editForm.instructor} onChange={e=&gt;setEditForm({...editForm,instructor:e.target.value})} style={inp} /&gt;
+              &lt;input type="number" value={editForm.credits} onChange={e=&gt;setEditForm({...editForm,credits:e.target.value})} style={inp} /&gt;
+              &lt;input type="number" value={editForm.capacity} onChange={e=&gt;setEditForm({...editForm,capacity:e.target.value})} style={inp} /&gt;
+            &lt;/div&gt;
+            &lt;div style={{ display:'flex', gap:'10px', marginTop:'20px' }}&gt;
+              &lt;button onClick={saveCourse} style={{ flex:1, padding:'12px', background:'#4caf50', color:'#fff', border:'none', borderRadius:'8px', cursor:'pointer', fontWeight:'bold' }}&gt;Save&lt;/button&gt;
+              &lt;button onClick={()=&gt;setEditing(null)} style={{ flex:1, padding:'12px', background:'#e94560', color:'#fff', border:'none', borderRadius:'8px', cursor:'pointer' }}&gt;Cancel&lt;/button&gt;
+            &lt;/div&gt;
+          &lt;/div&gt;
+        &lt;/div&gt;}
+      &lt;/div&gt;
+    &lt;/div&gt;
+  );
+}
+export default App;
+
+--- RUN: cd course-registration &amp;&amp; npm start ---
+
+
+===============================================================
+EXPERIMENT 10b: BACKGROUND COLOR CHANGER (Single HTML)
+===============================================================
+
+type nul > bg_color_changer.html
+
+========== bg_color_changer.html ==========
+&lt;!DOCTYPE html&gt;&lt;html lang="en"&gt;&lt;head&gt;&lt;meta charset="UTF-8"&gt;&lt;meta name="viewport" content="width=device-width, initial-scale=1.0"&gt;&lt;title&gt;BG Color Changer&lt;/title&gt;
+&lt;style&gt;*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Segoe UI',sans-serif;min-height:100vh;display:flex;flex-direction:column;justify-content:center;align-items:center;background:#1a1a2e;transition:background 0.8s}h1{color:#fff;margin-bottom:10px}p{color:rgba(255,255,255,0.7);margin-bottom:30px}.color-btn-container{display:flex;flex-wrap:wrap;justify-content:center;gap:15px;margin-bottom:30px}.color-btn{width:60px;height:60px;border-radius:50%;border:3px solid rgba(255,255,255,0.3);cursor:pointer;transition:transform 0.3s}.color-btn:hover{transform:scale(1.2);border-color:#fff}.random-btn{padding:14px 35px;background:rgba(255,255,255,0.15);color:#fff;border:2px solid rgba(255,255,255,0.3);border-radius:30px;cursor:pointer;font-size:1.1rem;font-weight:bold;margin-bottom:25px}.random-btn:hover{background:rgba(255,255,255,0.25)}.color-display{background:rgba(255,255,255,0.1);padding:15px 30px;border-radius:12px;color:#fff;font-family:monospace;font-size:1.2rem}.confirm-msg{position:fixed;top:30px;left:50%;transform:translateX(-50%) translateY(-100px);background:rgba(76,175,80,0.9);color:#fff;padding:15px 30px;border-radius:12px;font-weight:bold;transition:transform 0.5s;z-index:1000}.confirm-msg.show{transform:translateX(-50%) translateY(0)}&lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+&lt;div class="confirm-msg" id="confirmMsg"&gt;Background Changed!&lt;/div&gt;
+&lt;h1&gt;Background Color Changer&lt;/h1&gt;&lt;p&gt;Click a color or generate random&lt;/p&gt;
+&lt;div class="color-btn-container"&gt;
+&lt;button class="color-btn" style="background:#e94560" onclick="changeColor('#e94560')"&gt;&lt;/button&gt;
+&lt;button class="color-btn" style="background:#6c63ff" onclick="changeColor('#6c63ff')"&gt;&lt;/button&gt;
+&lt;button class="color-btn" style="background:#4caf50" onclick="changeColor('#4caf50')"&gt;&lt;/button&gt;
+&lt;button class="color-btn" style="background:#ff9800" onclick="changeColor('#ff9800')"&gt;&lt;/button&gt;
+&lt;button class="color-btn" style="background:#00bcd4" onclick="changeColor('#00bcd4')"&gt;&lt;/button&gt;
+&lt;button class="color-btn" style="background:#9c27b0" onclick="changeColor('#9c27b0')"&gt;&lt;/button&gt;
+&lt;button class="color-btn" style="background:#1a1a2e" onclick="changeColor('#1a1a2e')"&gt;&lt;/button&gt;
+&lt;/div&gt;
+&lt;button class="random-btn" onclick="randomColor()"&gt;Random Color&lt;/button&gt;
+&lt;div class="color-display" id="colorDisplay"&gt;Current: #1a1a2e&lt;/div&gt;
+&lt;script&gt;function changeColor(c){document.body.style.background=c;document.getElementById('colorDisplay').textContent='Current: '+c;const m=document.getElementById('confirmMsg');m.classList.add('show');setTimeout(()=&gt;m.classList.remove('show'),2000);}function randomColor(){changeColor('#'+Math.floor(Math.random()*16777215).toString(16).padStart(6,'0'));}&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;
+
+--- RUN: start bg_color_changer.html ---
+</div>
+
+<script>
+function copyAll(){
+  const t=document.getElementById('all').textContent;
+  navigator.clipboard.writeText(t).then(()=>{
+    const b=document.getElementById('copyBtn');
+    b.textContent='✓ Copied!';b.classList.add('done');
+    setTimeout(()=>{b.textContent='Copy';b.classList.remove('done');},2500);
+  }).catch(()=>{
+    const ta=document.createElement('textarea');
+    ta.value=t;ta.style.position='fixed';ta.style.opacity='0';
+    document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta);
+    const b=document.getElementById('copyBtn');
+    b.textContent='✓ Copied!';b.classList.add('done');
+    setTimeout(()=>{b.textContent='Copy';b.classList.remove('done');},2500);
+  });
+}
+</script>
+</body>
+</html>
